@@ -1,0 +1,11 @@
+name: ElementBrawl
+version: '1.0'
+main: me.brawl.BrawlPlugin
+api-version: '26.3'
+commands:
+  brawl:
+    description: Element menu and info
+    usage: /brawl <select|info|reset>
+  power:
+    description: Use an active ability
+    usage: /power <1|2|3>
