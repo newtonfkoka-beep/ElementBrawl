@@ -16,15 +16,49 @@ public class BrawlPlugin extends JavaPlugin {
     final Map<UUID, long[]> ready = new HashMap<>();
     final Map<UUID, Integer> elixir = new HashMap<>();
     Powers powers;
+    Progress progress;
+    Economy economy;
+    Creeps creeps;
+    Mythics mythics;
+    Shrines shrines;
+    Epics epics;
+    Curses curses;
+    final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
         key = new NamespacedKey(this, "element");
         powers = new Powers(this);
+        progress = new Progress(this);
+        getServer().getPluginManager().registerEvents(progress, this);
+        getServer().getScheduler().runTaskTimer(this, progress::hud, 20L, 4L);
+        economy = new Economy(this);
+        creeps = new Creeps(this);
+        mythics = new Mythics(this);
+        shrines = new Shrines(this);
+        epics = new Epics(this);
+        curses = new Curses(this);
+        for (var listener : List.of(shrines, epics, curses)) getServer().getPluginManager().registerEvents(listener, this);
+        for (String name : List.of("mythics", "item", "epic")) getCommand(name).setExecutor(epics);
+        getCommand("spawncreeps").setExecutor(creeps);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(p -> {
+            shrines.tick(p);
+            curses.tick(p);
+            epics.capApples(p);
+        }), 20L, 20L);
+        getServer().getPluginManager().registerEvents(mythics, this);
+        getCommand("aghanim").setExecutor(mythics);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(mythics::armorTick), 20L, 20L);
+        getServer().getPluginManager().registerEvents(economy, this);
+        getServer().getPluginManager().registerEvents(creeps, this);
+        for (String name : List.of("shop", "balance", "pay", "bounty", "withdraw", "eco")) getCommand(name).setExecutor(economy);
+        getCommand("creep").setExecutor(creeps);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(economy::sidebar), 20L, 20L);
+        getServer().getScheduler().runTaskTimer(this, creeps::spawnWave, 100L, 200L);
         getServer().getPluginManager().registerEvents(new Listeners(this), this);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { getServer().getOnlinePlayers().forEach(powers::cleanup); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -39,9 +73,11 @@ public class BrawlPlugin extends JavaPlugin {
     }
 
     void use(Player p, int slot) {
+        if (mythics.blocked(p)) { msg(p, "You can't use abilities right now", NamedTextColor.RED); return; }
         Element e = element(p);
         if (e == null) { msg(p, "Pick an element first: /brawl select", NamedTextColor.RED); return; }
         if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || powers.busy(p)) return;
+        if (!progress.unlocked(p, slot)) { msg(p, "Locked. Unlock it in /brawl skills", NamedTextColor.RED); return; }
         long now = System.currentTimeMillis();
         long[] cd = ready.computeIfAbsent(p.getUniqueId(), k -> new long[Element.values().length * 3]);
         int index = e.ordinal() * 3 + slot;
@@ -51,23 +87,37 @@ public class BrawlPlugin extends JavaPlugin {
         if (have < cost) { msg(p, "Not enough Elixir (" + have + "/" + cost + ")", NamedTextColor.RED); return; }
         if (!powers.cast(p, e, slot)) { msg(p, "No target", NamedTextColor.GRAY); return; }
         if (cost > 0) elixir.put(p.getUniqueId(), have - cost);
-        cd[index] = now + e.cooldowns[slot] * 1000L;
+        long length = (long) (e.cooldowns[slot] * 1000L * progress.cooldownFactor(p));
+        cd[index] = now + length;
+        duration.put(p.getUniqueId() + ":" + index, length);
+        powers.fx(p, e, slot == 2);
         msg(p, e.actives[slot].split("\\|")[0] + "!", e.color);
     }
 
-    static void msg(Player p, String text, NamedTextColor color) { p.sendActionBar(Component.text(text, color)); }
+    void msg(Player p, String text, NamedTextColor color) {
+        progress.notice(p, Component.text(text, color));
+    }
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
         if (cmd.getName().equals("power")) {
-            if (args.length != 1 || !args[0].matches("[123]")) return false;
-            use(p, Integer.parseInt(args[0]) - 1);
+            if (args.length != 1 || !args[0].matches("[1234]")) return false;
+            if (args[0].equals("4")) mythics.cast(p);
+            else use(p, Integer.parseInt(args[0]) - 1);
             return true;
         }
         Element e = element(p);
         switch (args.length == 0 ? "" : args[0].toLowerCase(Locale.ROOT)) {
-            case "select" -> Menu.open(p, e == null ? Element.EMBER : e);
-            case "reset" -> { choose(p, null); p.sendMessage("Element removed."); }
+            case "select" -> {
+                if (e == null || p.isOp()) Menu.open(p, e == null ? Element.EMBER : e);
+                else p.sendMessage("You already have an element. Use a Reroll Core to change it.");
+            }
+            case "skills" -> progress.openTree(p);
+            case "give" -> {
+                if (!p.isOp() || args.length != 2 || !args[1].matches("reroll|tome")) return false;
+                p.getInventory().addItem(progress.custom(args[1]));
+            }
+            case "reset" -> { if (!p.isOp()) return false; choose(p, null); Menu.open(p, Element.EMBER); }
             case "info" -> {
                 if (e == null) { p.sendMessage("No element yet. Use /brawl select"); break; }
                 p.sendMessage(Component.text("== " + e.title + " ==", e.color));

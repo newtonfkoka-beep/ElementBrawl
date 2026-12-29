@@ -25,12 +25,13 @@ public class Listeners implements Listener {
         int slot = ev.getRawSlot();
         Element next = Menu.BAR.contains(slot) ? Element.values()[Menu.BAR.indexOf(slot)] : null;
         if (next == null && slot != Menu.SELECT) return;
+        if (plugin.element(p) != null && !p.isOp()) return;
         plugin.getServer().getScheduler().runTask(plugin, () -> {
             if (next != null) Menu.open(p, next);
             else {
                 plugin.choose(p, menu.shown);
                 p.closeInventory();
-                p.sendMessage("You are now " + menu.shown.title + ". Try /brawl info");
+                p.sendMessage("You are now " + menu.shown.title + ". Try /brawl info and /brawl skills");
             }
         });
     }

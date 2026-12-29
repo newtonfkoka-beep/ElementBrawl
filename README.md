@@ -1,18 +1,32 @@
-# ElementBrawl (Paper 26.3)
+# ElementBrawl Plus (Paper 26.3, Java 25)
+Build: push to GitHub (workflow included) or run: mvn package
+Use this jar INSTEAD of the basic one, not alongside it.
 
-## Build and install
-1. Install JDK 25 and Maven (or use the included GitHub workflow).
-2. In this folder run: mvn package
-3. Copy target/ElementBrawl.jar into your server's plugins folder and restart.
+New players choose an element on join. /power 1 is unlocked; 2 and the ultimate come from /brawl skills.
+Skill points: +1 per player kill (same victim once per 10 min) or per Skill Tome.
+Reroll Core: every 3rd kill, or craft it. Right-click to get a random element.
 
-## Commands
-/brawl select  open the element menu
-/brawl info    show your element's passives and powers
-/brawl reset   remove your element
-/power 1|2|3   use an active (3 is the ultimate)
-Shortcuts: sneak+F = power 1, sneak+Q = power 2
+Reroll Core recipe (A amethyst shard, D diamond, E ender pearl):  ADA / DED / ADA
+Skill Tome recipe (G gold ingot, L lapis, B book):                GLG / LBL / GLG
 
-## Notes
-- Teammates = same vanilla scoreboard team (/team add, /team join).
-- Weakness: you take 10% more ability damage from the element you are weak to.
-- Balance numbers are in Element.java (cooldowns) and Powers.java (damage).
+Op commands: /brawl select, /brawl reset, /brawl give reroll|tome
+Texture pack: put ElementBrawl-TexturePack.zip in your resourcepacks folder.
+
+## Version 3
+/shop, /balance, /pay <player> <amount>, /bounty <player> <amount>, /bounty list, /withdraw <points>
+Op: /creep <1-4>, /eco <player> <amount>
+Creep rewards: $10, $25, $60, $150. Each worn or held item has a 2% drop chance.
+
+## Version 4: Aghanims
+Right-click or /power 4. Op: /aghanim <element>
+Recipe (N netherite scrap, D diamond block, X core):  NDN / DXD / NDN
+Cores: Ember magma block, Tide heart of the sea, Thorn moss block, Volt lightning rod, Stone obsidian,
+Gale breeze rod, Dawn glowstone, Umbra echo shard, Arcane enchanting table, Wyrm dragon's breath.
+
+## Version 5
+/mythics, /item <1-4> (Refresher, Lotus, Madness, Blink)
+Op: /spawncreeps <tier> <amount>, /epic <refresher|lotus|madness|blink|piercing|waterbook>
+Skill point cap: 20. Recipes are in Epics.java (shape strings, top row / middle / bottom).
+Debuff: 3 deaths in 30 min = 10 min. Ember sinks and is hurt in water (Water Protection stops it),
+Tide/Thorn +50% fire damage, Volt hurt in water, Stone +50% blast, Gale slowness, Dawn weak at night,
+Umbra weak by day, Arcane no elixir regen, Wyrm mining fatigue.

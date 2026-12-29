@@ -38,7 +38,7 @@ public class Powers {
 
     static boolean ally(Player a, Entity b) {
         if (!(b instanceof Player o)) return false;
-        var team = a.getScoreboard().getEntryTeam(a.getName());
+        var team = Bukkit.getScoreboardManager().getMainScoreboard().getEntryTeam(a.getName());
         return a.equals(o) || (team != null && team.hasEntry(o.getName()));
     }
 
@@ -53,7 +53,13 @@ public class Powers {
 
     void hit(Player p, LivingEntity t, double hearts) {
         Element mine = plugin.element(p);
-        double amount = hearts * 2;
+        double amount = hearts * 2 * plugin.progress.damageFactor(p);
+        if (mine != null) {
+            Location mid = t.getLocation().add(0, 1, 0);
+            t.getWorld().spawnParticle(mine.particle, mid, 30, 0.4, 0.6, 0.4, 0.1);
+            t.getWorld().spawnParticle(accent(mine), mid, 12, 0.5, 0.6, 0.5, 0.1);
+            t.getWorld().playSound(mid, Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.7f, 1.2f);
+        }
         if (t instanceof Player o) {
             Element theirs = plugin.element(o);
             if (theirs != null && theirs.weakTo() == mine) amount *= 1.1;
@@ -128,7 +134,43 @@ public class Powers {
         if (v.lengthSquared() > 0.01) who.setVelocity(v.normalize().multiply(Math.min(2.2, v.length() / 5)).add(new Vector(0, 0.35, 0)));
     }
 
+    /** Rising spiral on every cast, plus expanding rings for ultimates. */
+    void fx(Player p, Element e, boolean ultimate) {
+        repeat(p, ultimate ? 16 : 8, i -> {
+            Location base = p.getLocation();
+            for (int arm = 0; arm < 3; arm++) {
+                double a = i * 0.7 + arm * 2 * Math.PI / 3;
+                p.getWorld().spawnParticle(e.particle, base.clone().add(Math.cos(a), i * (ultimate ? 0.16 : 0.25), Math.sin(a)), 3, 0.05, 0.05, 0.05, 0.01);
+            }
+            if (ultimate) for (int d = 0; d < 360; d += 15) {
+                double a = Math.toRadians(d), r = 0.5 + i * 0.4;
+                p.getWorld().spawnParticle(e.particle, base.clone().add(r * Math.cos(a), 0.1, r * Math.sin(a)), 1, 0, 0, 0, 0);
+            }
+        }, () -> {});
+    }
+
+    private void grapple(Player p, Location to) {
+        Vector v = to.toVector().subtract(p.getLocation().toVector());
+        if (v.lengthSquared() < 0.01) return;
+        p.setVelocity(v.clone().normalize().multiply(Math.min(3.6, 1 + v.length() / 12)).add(new Vector(0, 0.55, 0)));
+        for (double d = 0; d < v.length(); d += 0.5)
+            p.getWorld().spawnParticle(Particle.COMPOSTER, p.getEyeLocation().add(v.clone().normalize().multiply(d)), 2, 0.05, 0.05, 0.05, 0);
+        p.getWorld().playSound(p.getLocation(), Sound.ITEM_TRIDENT_RIPTIDE_2, 1f, 1.2f);
+        // soft landing after a long swing
+        repeat(p, 30, i -> p.setFallDistance(0), () -> {});
+    }
+
+    private static Particle accent(Element e) {
+        return switch (e) {
+            case EMBER -> Particle.LAVA; case TIDE -> Particle.BUBBLE_POP; case THORN -> Particle.COMPOSTER;
+            case VOLT -> Particle.FIREWORK; case GALE -> Particle.SWEEP_ATTACK; case STONE -> Particle.CRIT;
+            case DAWN -> Particle.WAX_ON; case UMBRA -> Particle.LARGE_SMOKE; case ARCANE -> Particle.ENCHANT;
+            case WYRM -> Particle.WITCH;
+        };
+    }
+
     boolean cast(Player p, Element e, int slot) {
+        p.getWorld().spawnParticle(accent(e), p.getLocation().add(0, 1, 0), 40, 0.8, 0.8, 0.8, 0.1);
         if (e == Element.UMBRA) effect(p, PotionEffectType.HASTE, 5, 2);
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 1f);
         if (slot == 2) return ultimate(p, e);
@@ -156,7 +198,7 @@ public class Powers {
                 if (first) {
                     LivingEntity t = aimed(p, 20);
                     if (t != null) pull(t, p.getLocation());
-                    else if (p.rayTraceBlocks(25) != null) pull(p, aimPoint(p, 25));
+                    else if (p.rayTraceBlocks(45) != null) grapple(p, aimPoint(p, 45));
                     else return false;
                 } else {
                     Location at = aimPoint(p, 15);
@@ -297,7 +339,7 @@ public class Powers {
         if (e == Element.ARCANE) {
             int now = Math.min(60, plugin.elixir.getOrDefault(p.getUniqueId(), 60) + (p.isSneaking() ? 2 : 1));
             plugin.elixir.put(p.getUniqueId(), now);
-            if (now < 60) BrawlPlugin.msg(p, "Elixir " + now + "/60", e.color);
+            
         }
     }
 }

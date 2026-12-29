@@ -1,0 +1,452 @@
+package me.brawl;
+
+import java.util.*;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.function.IntConsumer;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import org.bukkit.*;
+import org.bukkit.block.Block;
+import org.bukkit.command.*;
+import org.bukkit.enchantments.Enchantment;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.block.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.*;
+import org.bukkit.inventory.*;
+import org.bukkit.inventory.meta.Damageable;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+/** Aghanims: mythic items that add one very strong ability per element. */
+public class Mythics implements Listener, CommandExecutor {
+    private static final String[] NAMES = {"Meteor Shower", "Tidal Wave", "Wild Overgrowth", "Thunderstorm", "Netherite Body",
+            "Heavy Bash", "Solar Sanctuary", "Eternal Night", "Silence", "Dragon's Breath"};
+    private static final int[] COOLDOWN = {240, 200, 180, 180, 0, 5, 200, 180, 240, 180};
+    private static final Material[] CORE = {Material.MAGMA_BLOCK, Material.HEART_OF_THE_SEA, Material.MOSS_BLOCK, Material.LIGHTNING_ROD,
+            Material.OBSIDIAN, Material.BREEZE_ROD, Material.GLOWSTONE, Material.ECHO_SHARD, Material.ENCHANTING_TABLE, Material.DRAGON_BREATH};
+
+    private final BrawlPlugin plugin;
+    private final NamespacedKey aghanim, original;
+    private final Map<String, Long> ready = new HashMap<>();
+    private final Map<UUID, Long> stunned = new HashMap<>(), rooted = new HashMap<>(), silenced = new HashMap<>();
+    private final Map<Block, UUID> water = new HashMap<>();
+    private final Set<Entity> displays = new HashSet<>();
+
+    Mythics(BrawlPlugin plugin) {
+        this.plugin = plugin;
+        aghanim = new NamespacedKey(plugin, "aghanim");
+        original = new NamespacedKey(plugin, "original_armor");
+        for (Element e : Element.values()) {
+            ShapedRecipe r = new ShapedRecipe(new NamespacedKey(plugin, "aghanim_" + e.name().toLowerCase(Locale.ROOT)), item(e));
+            r.shape("NDN", "DXD", "NDN");
+            r.setIngredient('N', Material.NETHERITE_SCRAP);
+            r.setIngredient('D', Material.DIAMOND_BLOCK);
+            r.setIngredient('X', CORE[e.ordinal()]);
+            Bukkit.addRecipe(r);
+        }
+    }
+
+    ItemStack item(Element e) {
+        ItemStack stack = new ItemStack(Material.PAPER);
+        var meta = stack.getItemMeta();
+        meta.displayName(Component.text(e.title + " Aghanim", e.color));
+        boolean passive = COOLDOWN[e.ordinal()] <= 5;
+        meta.lore(List.of(Component.text(NAMES[e.ordinal()], NamedTextColor.GOLD),
+                Component.text(passive ? "Passive: keep in your inventory" : "Right-click or /power 4", NamedTextColor.GRAY)));
+        meta.setMaxStackSize(1);
+        meta.setEnchantmentGlintOverride(true);
+        meta.setItemModel(new NamespacedKey("brawl", e.name().toLowerCase(Locale.ROOT) + "_aghanim"));
+        meta.getPersistentDataContainer().set(aghanim, PersistentDataType.STRING, e.name());
+        stack.setItemMeta(meta);
+        return stack;
+    }
+
+    Element elementOf(ItemStack s) {
+        if (s == null || !s.hasItemMeta()) return null;
+        String name = s.getItemMeta().getPersistentDataContainer().get(aghanim, PersistentDataType.STRING);
+        return name == null ? null : Element.valueOf(name);
+    }
+
+    boolean stunned(Player p) { return active(stunned, p); }
+    void silenceSelf(Player p, long millis) { silenced.merge(p.getUniqueId(), System.currentTimeMillis() + millis, Math::max); }
+    void refresh(Player p) { for (Element e : Element.values()) if (e != Element.GALE) ready.remove(p.getUniqueId() + e.name()); }
+
+    private boolean owns(Player p, Element e) {
+        if (plugin.element(p) != e) return false;
+        for (ItemStack s : p.getInventory().getContents())
+            if (s != null && s.hasItemMeta() && e.name().equals(s.getItemMeta().getPersistentDataContainer().get(aghanim, PersistentDataType.STRING)))
+                return true;
+        return false;
+    }
+
+    private static boolean active(Map<UUID, Long> map, Entity e) { return map.getOrDefault(e.getUniqueId(), 0L) > System.currentTimeMillis(); }
+
+    boolean blocked(Player p) { return active(stunned, p) || active(silenced, p); }
+
+    String status(Player p, Element e) {
+        if (!owns(p, e)) return "";
+        if (COOLDOWN[e.ordinal()] <= 5) return " | " + NAMES[e.ordinal()];
+        long left = ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis();
+        return " | " + NAMES[e.ordinal()] + (left > 0 ? " " + (left / 1000 + 1) + "s" : " READY");
+    }
+
+    void cast(Player p) {
+        Element e = plugin.element(p);
+        if (e == null || !owns(p, e)) { plugin.msg(p, "You need your element's Aghanim", NamedTextColor.RED); return; }
+        if (blocked(p)) { plugin.msg(p, "You can't use abilities right now", NamedTextColor.RED); return; }
+        if (COOLDOWN[e.ordinal()] <= 5 || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
+        String key = p.getUniqueId() + e.name();
+        long left = ready.getOrDefault(key, 0L) - System.currentTimeMillis();
+        if (left > 0) { plugin.msg(p, "Aghanim ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
+        ready.put(key, System.currentTimeMillis() + COOLDOWN[e.ordinal()] * 1000L);
+        plugin.powers.fx(p, e, true);
+        Bukkit.broadcast(Component.text(p.getName() + " used " + NAMES[e.ordinal()] + "!", e.color));
+        switch (e) {
+            case EMBER -> meteors(p, e);
+            case TIDE -> wave(p, e);
+            case THORN -> overgrowth(p, e);
+            case VOLT -> storm(p, e);
+            case DAWN -> sanctuary(p, e);
+            case UMBRA -> night(p, e);
+            case ARCANE -> silence(p, e);
+            case WYRM -> breath(p, e);
+            default -> {}
+        }
+    }
+
+    private void every(Player owner, int period, int times, IntConsumer step) {
+        new BukkitRunnable() {
+            int i = 0;
+            @Override public void run() {
+                if (i >= times || !owner.isOnline()) { cancel(); return; }
+                step.accept(i++);
+            }
+        }.runTaskTimer(plugin, 0L, period);
+    }
+
+    private List<LivingEntity> inside(Player p, Location c, double radius) {
+        if (!p.getWorld().equals(c.getWorld())) return List.of();
+        return plugin.powers.enemies(p, c, radius).stream().filter(t -> t.getLocation().distanceSquared(c) <= radius * radius).toList();
+    }
+
+    private void damage(Player p, LivingEntity t, double hearts) {
+        t.setNoDamageTicks(0);
+        plugin.powers.hit(p, t, hearts);
+    }
+
+    private static void ring(Location c, double radius, Particle particle) {
+        for (int d = 0; d < 360; d += 6) {
+            double a = Math.toRadians(d);
+            c.getWorld().spawnParticle(particle, c.clone().add(radius * Math.cos(a), 0.3, radius * Math.sin(a)), 1, 0, 0, 0, 0);
+        }
+    }
+
+    /** Centred where the caster stood. 10s charge, then shots from above and 6 slow meteors. */
+    private void meteors(Player p, Element e) {
+        Location c = p.getLocation().clone();
+        every(p, 5, 40, i -> ring(c, 15, e.particle));
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            every(p, 20, 3, i -> {
+                for (LivingEntity t : inside(p, c, 15)) {
+                    for (double y = 1; y < 12; y += 0.5)
+                        t.getWorld().spawnParticle(e.particle, t.getLocation().add(0, y, 0), 1, 0, 0, 0, 0);
+                    damage(p, t, 1);
+                }
+            });
+            every(p, 30, 6, i -> meteor(p, e, c.clone().add(ThreadLocalRandom.current().nextDouble(-10, 10), 0,
+                    ThreadLocalRandom.current().nextDouble(-10, 10))));
+        }, 200L);
+    }
+
+    private void meteor(Player p, Element e, Location impact) {
+        Location at = impact.clone().add(0, 30, 0);
+        BlockDisplay rock = at.getWorld().spawn(at, BlockDisplay.class, d -> {
+            d.setBlock(Material.MAGMA_BLOCK.createBlockData());
+            var shape = d.getTransformation();
+            shape.getScale().set(4f, 4f, 4f);
+            shape.getTranslation().set(-2f, 0f, -2f);
+            d.setTransformation(shape);
+            d.setPersistent(false);
+        });
+        displays.add(rock);
+        new BukkitRunnable() {
+            @Override public void run() {
+                at.subtract(0, 0.5, 0);
+                rock.teleport(at);
+                at.getWorld().spawnParticle(e.particle, at, 25, 1.5, 1.5, 1.5, 0.05);
+                at.getWorld().spawnParticle(Particle.LARGE_SMOKE, at.clone().add(0, 3, 0), 8, 1, 1, 1, 0);
+                if (at.getY() > impact.getY()) return;
+                cancel();
+                rock.remove();
+                displays.remove(rock);
+                if (!p.isOnline()) return;
+                at.getWorld().spawnParticle(Particle.EXPLOSION_EMITTER, impact, 2);
+                at.getWorld().playSound(impact, Sound.ENTITY_GENERIC_EXPLODE, 2f, 0.6f);
+                for (LivingEntity t : inside(p, impact, 6)) { damage(p, t, 4.5); t.setFireTicks(80); }
+            }
+        }.runTaskTimer(plugin, 0L, 1L);
+    }
+
+    /** Ride for 5s; each water block lasts 18s. */
+    private void wave(Player p, Element e) {
+        every(p, 2, 50, i -> {
+            if (p.isDead()) return;
+            Vector dir = p.getLocation().getDirection().setY(0);
+            if (dir.lengthSquared() < 0.01) return;
+            dir.normalize();
+            Vector side = new Vector(-dir.getZ(), 0, dir.getX());
+            for (int s = -1; s <= 1; s++) {
+                Block b = p.getLocation().subtract(dir).add(side.clone().multiply(s)).getBlock();
+                if (!b.getType().isAir()) continue;
+                water.put(b, p.getUniqueId());
+                b.setType(Material.WATER, false);
+                Bukkit.getScheduler().runTaskLater(plugin, () -> drain(b), 360L);
+            }
+            p.setVelocity(dir.multiply(0.8).setY(0.12));
+            p.setFallDistance(0);
+            p.getWorld().spawnParticle(e.particle, p.getLocation(), 60, 1.5, 0.8, 1.5, 0.1);
+        });
+        Map<UUID, Integer> drowning = new HashMap<>();
+        every(p, 20, 23, i -> {
+            for (var entry : water.entrySet()) {
+                if (!entry.getValue().equals(p.getUniqueId())) continue;
+                for (Entity found : entry.getKey().getWorld().getNearbyEntities(entry.getKey().getLocation().add(0.5, 0.5, 0.5), 0.6, 0.8, 0.6))
+                    if (Powers.enemy(p, found)) drowning.put(found.getUniqueId(), 3);
+            }
+            drowning.entrySet().removeIf(d -> {
+                if (Bukkit.getEntity(d.getKey()) instanceof LivingEntity t && !t.isDead()) {
+                    t.setRemainingAir(0);
+                    Powers.effect(t, PotionEffectType.SLOWNESS, 2, 2);
+                    Powers.effect(t, PotionEffectType.GLOWING, 2, 1);
+                    damage(p, t, 1);
+                    d.setValue(d.getValue() - 1);
+                    return d.getValue() <= 0;
+                }
+                return true;
+            });
+        });
+    }
+
+    private void drain(Block b) {
+        if (water.remove(b) != null && b.getType() == Material.WATER) b.setType(Material.AIR, false);
+    }
+
+    private void overgrowth(Player p, Element e) {
+        Location c = p.getLocation().clone();
+        for (LivingEntity t : inside(p, c, 12)) rooted.put(t.getUniqueId(), System.currentTimeMillis() + 3000);
+        every(p, 20, 6, i -> {
+            ring(c, 12, e.particle);
+            for (LivingEntity t : inside(p, c, 12)) { damage(p, t, 1); Powers.effect(t, PotionEffectType.POISON, 2, 1); }
+            for (Player o : c.getWorld().getPlayers())
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 144) Powers.heal(o, 0.5);
+        });
+    }
+
+    /** 8 strikes, each hitting everyone in the storm, at most 6 per target. */
+    private void storm(Player p, Element e) {
+        var sight = p.rayTraceBlocks(25);
+        Location c = sight == null ? p.getLocation().clone() : sight.getHitPosition().toLocation(p.getWorld());
+        Map<UUID, Integer> struck = new HashMap<>();
+        every(p, 25, 8, i -> {
+            ring(c, 8, e.particle);
+            c.getWorld().spawnParticle(Particle.CLOUD, c.clone().add(0, 8, 0), 200, 5, 0.5, 5, 0);
+            for (LivingEntity t : inside(p, c, 8)) {
+                if (struck.merge(t.getUniqueId(), 1, Integer::sum) > 6) continue;
+                t.getWorld().strikeLightningEffect(t.getLocation());
+                damage(p, t, 1.5);
+                stun(t);
+            }
+        });
+    }
+
+    private void stun(LivingEntity t) {
+        stunned.put(t.getUniqueId(), System.currentTimeMillis() + 500);
+        t.setVelocity(new Vector());
+        if (t instanceof Mob mob && mob.hasAI()) {
+            mob.setAI(false);
+            Bukkit.getScheduler().runTaskLater(plugin, () -> mob.setAI(true), 10L);
+        }
+    }
+
+    private void sanctuary(Player p, Element e) {
+        Location c = p.getLocation().clone();
+        every(p, 20, 8, i -> {
+            ring(c, 10, e.particle);
+            c.getWorld().spawnParticle(e.particle, c, 100, 5, 2, 5, 0.02);
+            for (Player o : c.getWorld().getPlayers())
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 100) {
+                    Powers.heal(o, 1);
+                    Powers.effect(o, PotionEffectType.RESISTANCE, 2, 1);
+                }
+            for (LivingEntity t : inside(p, c, 10)) { damage(p, t, 0.5); Powers.effect(t, PotionEffectType.GLOWING, 2, 1); }
+        });
+    }
+
+    private void night(Player p, Element e) {
+        Location c = p.getLocation().clone();
+        Powers.effect(p, PotionEffectType.INVISIBILITY, 8, 1);
+        Powers.effect(p, PotionEffectType.SPEED, 8, 2);
+        Powers.effect(p, PotionEffectType.STRENGTH, 8, 1);
+        every(p, 20, 8, i -> {
+            ring(c, 14, e.particle);
+            for (LivingEntity t : inside(p, c, 14)) {
+                Powers.effect(t, PotionEffectType.DARKNESS, 3, 1);
+                Powers.effect(t, PotionEffectType.GLOWING, 2, 1);
+                damage(p, t, 0.5);
+            }
+        });
+    }
+
+    private void silence(Player p, Element e) {
+        Location c = p.getLocation().clone();
+        ring(c, 12, e.particle);
+        for (LivingEntity t : inside(p, c, 12)) {
+            silenced.put(t.getUniqueId(), System.currentTimeMillis() + 20_000);
+            Powers.effect(t, PotionEffectType.WEAKNESS, 20, 1);
+            Powers.effect(t, PotionEffectType.SLOWNESS, 20, 1);
+            if (t instanceof Player o) o.sendMessage("You have been silenced for 20 seconds.");
+        }
+    }
+
+    private void breath(Player p, Element e) {
+        every(p, 10, 12, i -> {
+            if (p.isDead()) return;
+            Location eye = p.getEyeLocation();
+            Vector look = eye.getDirection();
+            for (double d = 2; d < 12; d += 1)
+                p.getWorld().spawnParticle(e.particle, eye.clone().add(look.clone().multiply(d)), 15, d / 10, d / 10, d / 10, 0.05);
+            for (LivingEntity t : inside(p, p.getLocation(), 12)) {
+                Vector to = t.getEyeLocation().toVector().subtract(eye.toVector());
+                if (to.lengthSquared() > 0.01 && look.angle(to) < 0.5 && p.hasLineOfSight(t)) {
+                    damage(p, t, 1);
+                    Powers.effect(t, PotionEffectType.WITHER, 2, 1);
+                }
+            }
+        });
+    }
+
+    @EventHandler public void rightClick(PlayerInteractEvent ev) {
+        ItemStack s = ev.getItem();
+        if (!ev.getAction().isRightClick() || s == null || !s.hasItemMeta()
+                || !s.getItemMeta().getPersistentDataContainer().has(aghanim, PersistentDataType.STRING)) return;
+        ev.setCancelled(true);
+        cast(ev.getPlayer());
+    }
+
+    // Heavy Bash: sword damage plus 55% of a mace's fall bonus, every 5s
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void attack(EntityDamageByEntityEvent ev) {
+        if (plugin.powers.abilityDamage || !(ev.getDamager() instanceof Player p)) return;
+        if (active(stunned, p)) { ev.setCancelled(true); return; }
+        double fall = p.getFallDistance();
+        if (fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !owns(p, Element.GALE)) return;
+        String key = p.getUniqueId() + Element.GALE.name();
+        if (ready.getOrDefault(key, 0L) > System.currentTimeMillis()) return;
+        ready.put(key, System.currentTimeMillis() + 5000);
+        double bonus = fall <= 3 ? 4 * fall : fall <= 8 ? 12 + 2 * (fall - 3) : 22 + (fall - 8);
+        ev.setDamage(ev.getDamage() + bonus * 0.55);
+        p.setFallDistance(0);
+        p.getWorld().playSound(p.getLocation(), Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1f, 1f);
+        p.getWorld().spawnParticle(Particle.CLOUD, ev.getEntity().getLocation(), 60, 1, 0.3, 1, 0.1);
+    }
+
+    @EventHandler public void move(PlayerMoveEvent ev) {
+        if ((active(stunned, ev.getPlayer()) || active(rooted, ev.getPlayer())) && ev.getFrom().distanceSquared(ev.getTo()) > 0.0001) {
+            Location stay = ev.getFrom().clone();
+            stay.setYaw(ev.getTo().getYaw());
+            stay.setPitch(ev.getTo().getPitch());
+            ev.setTo(stay);
+        }
+    }
+
+    @EventHandler public void stunInteract(PlayerInteractEvent ev) { if (active(stunned, ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void stunEntity(PlayerInteractEntityEvent ev) { if (active(stunned, ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void stunEat(PlayerItemConsumeEvent ev) { if (active(stunned, ev.getPlayer())) ev.setCancelled(true); }
+
+    // temporary water: it never flows and can't be scooped up
+    @EventHandler public void flow(BlockFromToEvent ev) { if (water.containsKey(ev.getBlock())) ev.setCancelled(true); }
+    @EventHandler public void bucket(PlayerBucketFillEvent ev) { if (water.containsKey(ev.getBlock())) ev.setCancelled(true); }
+
+    // ---- Netherite Body: worn armour is swapped while active and the original is stored inside it ----
+
+    private boolean converted(ItemStack s) {
+        return s != null && s.hasItemMeta() && s.getItemMeta().getPersistentDataContainer().has(original, PersistentDataType.BYTE_ARRAY);
+    }
+
+    private ItemStack upgrade(ItemStack s) {
+        if (s == null || converted(s)) return s;
+        String name = s.getType().name();
+        String part = name.substring(name.lastIndexOf('_') + 1);
+        if (!List.of("HELMET", "CHESTPLATE", "LEGGINGS", "BOOTS").contains(part)) return s;
+        ItemStack out = new ItemStack(Material.valueOf("NETHERITE_" + part));
+        var meta = out.getItemMeta();
+        meta.addEnchant(Enchantment.PROTECTION, 4, true);
+        meta.getPersistentDataContainer().set(original, PersistentDataType.BYTE_ARRAY, s.serializeAsBytes());
+        out.setItemMeta(meta);
+        return out;
+    }
+
+    private ItemStack restore(ItemStack s) {
+        if (!converted(s)) return s;
+        ItemStack old = ItemStack.deserializeBytes(s.getItemMeta().getPersistentDataContainer().get(original, PersistentDataType.BYTE_ARRAY));
+        if (old.getItemMeta() instanceof Damageable meta && old.getType().getMaxDurability() > 0) {
+            int worn = ((Damageable) s.getItemMeta()).getDamage();
+            meta.setDamage(Math.min(old.getType().getMaxDurability() - 1, meta.getDamage() + worn));
+            old.setItemMeta(meta);
+        }
+        return old;
+    }
+
+    private void restoreAll(Player p) {
+        PlayerInventory inv = p.getInventory();
+        for (int i = 0; i < inv.getSize(); i++)
+            if (converted(inv.getItem(i))) inv.setItem(i, restore(inv.getItem(i)));
+        if (converted(p.getItemOnCursor())) p.setItemOnCursor(restore(p.getItemOnCursor()));
+    }
+
+    /** Called once a second. */
+    void armorTick(Player p) {
+        if (p.isDead()) return;
+        if (!owns(p, Element.STONE)) { restoreAll(p); return; }
+        PlayerInventory inv = p.getInventory();
+        ItemStack[] worn = inv.getArmorContents();
+        for (int i = 0; i < worn.length; i++) worn[i] = upgrade(worn[i]);
+        inv.setArmorContents(worn);
+        for (int i = 0; i < 36; i++)
+            if (converted(inv.getItem(i))) inv.setItem(i, restore(inv.getItem(i)));
+        if (converted(inv.getItemInOffHand())) inv.setItemInOffHand(restore(inv.getItemInOffHand()));
+    }
+
+    @EventHandler public void lockArmor(InventoryClickEvent ev) { if (converted(ev.getCurrentItem())) ev.setCancelled(true); }
+    @EventHandler public void dropArmor(PlayerDropItemEvent ev) {
+        if (converted(ev.getItemDrop().getItemStack())) ev.getItemDrop().setItemStack(restore(ev.getItemDrop().getItemStack()));
+    }
+    @EventHandler public void stand(PlayerArmorStandManipulateEvent ev) { if (converted(ev.getPlayerItem())) ev.setCancelled(true); }
+
+    @EventHandler public void death(PlayerDeathEvent ev) {
+        ev.getDrops().replaceAll(this::restore);
+        restoreAll(ev.getEntity());
+        UUID id = ev.getEntity().getUniqueId();
+        stunned.remove(id);
+        rooted.remove(id);
+        silenced.remove(id);
+    }
+
+    @EventHandler public void quit(PlayerQuitEvent ev) { restoreAll(ev.getPlayer()); }
+
+    void shutdown() {
+        Bukkit.getOnlinePlayers().forEach(this::restoreAll);
+        new ArrayList<>(water.keySet()).forEach(this::drain);
+        displays.forEach(Entity::remove);
+    }
+
+    @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (!(sender instanceof Player p) || !p.isOp() || args.length != 1) return false;
+        try { Economy.give(p, item(Element.valueOf(args[0].toUpperCase(Locale.ROOT)))); } catch (IllegalArgumentException ex) { return false; }
+        return true;
+    }
+}

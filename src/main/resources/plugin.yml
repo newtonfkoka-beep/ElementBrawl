@@ -1,11 +1,35 @@
 name: ElementBrawl
-version: '1.0'
+version: '5.0'
 main: me.brawl.BrawlPlugin
 api-version: '26.3'
 commands:
   brawl:
     description: Element menu and info
-    usage: /brawl <select|info|reset>
+    usage: /brawl <select|info|skills>
   power:
     description: Use an active ability
-    usage: /power <1|2|3>
+    usage: /power <1|2|3|4>
+  shop:
+    usage: '/shop'
+  balance:
+    usage: '/balance'
+  pay:
+    usage: '/pay <player> <amount>'
+  bounty:
+    usage: '/bounty <player> <amount> or /bounty list'
+  withdraw:
+    usage: '/withdraw <points>'
+  eco:
+    usage: '/eco <player> <amount> (op)'
+  creep:
+    usage: '/creep <1-4> (op)'
+  aghanim:
+    usage: '/aghanim <element> (op)'
+  mythics:
+    usage: '/mythics'
+  item:
+    usage: '/item <1-4>'
+  epic:
+    usage: '/epic <id> (op)'
+  spawncreeps:
+    usage: '/spawncreeps <tier> <amount> (op)'
