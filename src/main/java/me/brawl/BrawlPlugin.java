@@ -25,6 +25,7 @@ public class BrawlPlugin extends JavaPlugin {
     Curses curses;
     Relics relics;
     AghanimEvent event;
+    Book book;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -46,7 +47,10 @@ public class BrawlPlugin extends JavaPlugin {
         getCommand("relic").setExecutor(relics);
         getCommand("randomize").setExecutor(event);
         for (var listener : List.of(shrines, epics, curses)) getServer().getPluginManager().registerEvents(listener, this);
-        for (String name : List.of("mythics", "item", "epic")) getCommand(name).setExecutor(epics);
+        book = new Book(this);
+        getServer().getPluginManager().registerEvents(book, this);
+        for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
+        for (String name : List.of("mythics", "recipe", "skillpoints", "skilltree")) getCommand(name).setExecutor(book);
         getCommand("spawncreeps").setExecutor(creeps);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(p -> {
             shrines.tick(p);

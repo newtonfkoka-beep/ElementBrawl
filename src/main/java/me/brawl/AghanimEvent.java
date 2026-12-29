@@ -31,6 +31,7 @@ public class AghanimEvent implements Listener, CommandExecutor {
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!sender.isOp() || args.length != 1 || !args[0].equalsIgnoreCase("aghanim")) return false;
         World world = Bukkit.getWorlds().stream().filter(w -> w.getEnvironment() == World.Environment.NORMAL).findFirst().orElse(null);
+        if (plugin.book.allClaimed()) { sender.sendMessage("All ten Aghanims already exist."); return true; }
         if (world == null || running) { sender.sendMessage("An event is already starting, or there is no overworld."); return true; }
         running = true;
         BossBar bar = BossBar.bossBar(Component.text("Choosing where the Aghanim lands...", NamedTextColor.AQUA), 0f,
@@ -66,7 +67,16 @@ public class AghanimEvent implements Listener, CommandExecutor {
     void openChoice(Player p, String shrine) {
         Choice choice = new Choice(shrine);
         choice.inv = Bukkit.createInventory(choice, 18, Component.text("Choose your Aghanim"));
-        for (Element e : Element.values()) choice.inv.setItem(e.ordinal(), plugin.mythics.item(e));
+        for (Element e : Element.values()) {
+            ItemStack shown = plugin.mythics.item(e);
+            if (plugin.book.claimed(e)) {
+                shown = new ItemStack(Material.BARRIER);
+                var meta = shown.getItemMeta();
+                meta.displayName(Text.plain(e.title + " is already taken", NamedTextColor.RED));
+                shown.setItemMeta(meta);
+            }
+            choice.inv.setItem(e.ordinal(), shown);
+        }
         p.openInventory(choice.inv);
     }
 
@@ -79,7 +89,9 @@ public class AghanimEvent implements Listener, CommandExecutor {
         Element e = Element.values()[slot];
         Bukkit.getScheduler().runTask(plugin, () -> {
             p.closeInventory();
+            if (plugin.book.claimed(e)) { p.sendMessage("That element is already taken. Pick another."); return; }
             if (!plugin.shrines.take(choice.shrine)) { p.sendMessage("Someone else already took it."); return; }
+            plugin.book.claim(e);
             plugin.choose(p, e);
             plugin.progress.maxOut(p);
             plugin.shrines.force(p, plugin.mythics.item(e));

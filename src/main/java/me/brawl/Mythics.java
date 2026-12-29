@@ -26,9 +26,21 @@ import org.bukkit.util.Vector;
 public class Mythics implements Listener, CommandExecutor {
     private static final String[] NAMES = {"Meteor Shower", "Tidal Wave", "Wild Overgrowth", "Thunderstorm", "Netherite Body",
             "Heavy Bash", "Solar Sanctuary", "Eternal Night", "Silence", "Dragon's Breath"};
-    private static final int[] COOLDOWN = {240, 200, 180, 180, 0, 5, 200, 180, 240, 180};
+    private static final int[] COOLDOWN = {45, 30, 35, 50, 0, 20, 75, 80, 40, 30};
     private static final Material[] CORE = {Material.MAGMA_BLOCK, Material.HEART_OF_THE_SEA, Material.MOSS_BLOCK, Material.LIGHTNING_ROD,
             Material.OBSIDIAN, Material.BREEZE_ROD, Material.GLOWSTONE, Material.ECHO_SHARD, Material.ENCHANTING_TABLE, Material.DRAGON_BREATH};
+
+    private static final String[] DETAIL = {
+        "After a 10s charge, shots rain on enemies and 6 slow meteors hit for 4.5 hearts each.",
+        "Ride a wave for 5s. Its water lasts 18s and drowns, slows and reveals enemies.",
+        "Roots enemies within 12 blocks, then damages and poisons them while healing allies.",
+        "A storm where you aim: 8 strikes of 1.5 hearts with a short stun, at most 6 per target.",
+        "Your worn armour becomes netherite with Protection IV. It reverts when you die.",
+        "A sword hit while falling adds 55% of a mace's smash damage, every 20s.",
+        "An 8s zone that heals and protects allies and burns enemies.",
+        "For 8s enemies are in darkness while you are invisible, fast and strong.",
+        "Enemies within 12 blocks can't use abilities and get Weakness and Slowness for 20s.",
+        "Breathe a cone of damage and wither for 6s."};
 
     private final BrawlPlugin plugin;
     private final NamespacedKey aghanim, original;
@@ -47,9 +59,13 @@ public class Mythics implements Listener, CommandExecutor {
         ItemStack stack = new ItemStack(Material.PAPER);
         var meta = stack.getItemMeta();
         meta.displayName(Component.text(e.title + " Aghanim", e.color));
-        boolean passive = COOLDOWN[e.ordinal()] <= 5;
-        meta.lore(List.of(Component.text(NAMES[e.ordinal()], NamedTextColor.GOLD),
-                Component.text(passive ? "Passive: keep in your inventory" : "Right-click or /power 4", NamedTextColor.GRAY)));
+        int i = e.ordinal();
+        boolean passive = passive(e);
+        List<Component> lore = new ArrayList<>();
+        lore.add(Text.plain(NAMES[i], NamedTextColor.GOLD));
+        lore.addAll(Text.wrap(DETAIL[i], passive ? "Passive: keep it in your inventory." : "Right-click or /power 4. Cooldown: " + COOLDOWN[i] + "s.",
+                "Only works for " + e.title + "."));
+        meta.lore(lore);
         meta.setMaxStackSize(1);
         meta.setEnchantmentGlintOverride(true);
         meta.setItemModel(new NamespacedKey("brawl", e.name().toLowerCase(Locale.ROOT) + "_aghanim"));
@@ -63,6 +79,15 @@ public class Mythics implements Listener, CommandExecutor {
         String name = s.getItemMeta().getPersistentDataContainer().get(aghanim, PersistentDataType.STRING);
         return name == null ? null : Element.valueOf(name);
     }
+
+    private static boolean passive(Element e) { return e == Element.STONE || e == Element.GALE; }
+
+    /** Milliseconds left on this player's Aghanim, or -1 if there is no bar to show. */
+    long barLeft(Player p, Element e) {
+        if (e == Element.STONE || !owns(p, e)) return -1;
+        return Math.max(0, ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis());
+    }
+    int barTotal(Element e) { return COOLDOWN[e.ordinal()] * 1000; }
 
     boolean stunned(Player p) { return active(stunned, p); }
     void silenceSelf(Player p, long millis) { silenced.merge(p.getUniqueId(), System.currentTimeMillis() + millis, Math::max); }
@@ -82,7 +107,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     String status(Player p, Element e) {
         if (!owns(p, e)) return "";
-        if (COOLDOWN[e.ordinal()] <= 5) return " | " + NAMES[e.ordinal()];
+        if (e == Element.STONE) return " | " + NAMES[e.ordinal()];
         long left = ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis();
         return " | " + NAMES[e.ordinal()] + (left > 0 ? " " + (left / 1000 + 1) + "s" : " READY");
     }
@@ -91,7 +116,7 @@ public class Mythics implements Listener, CommandExecutor {
         Element e = plugin.element(p);
         if (e == null || !owns(p, e)) { plugin.msg(p, "You need your element's Aghanim", NamedTextColor.RED); return; }
         if (blocked(p)) { plugin.msg(p, "You can't use abilities right now", NamedTextColor.RED); return; }
-        if (COOLDOWN[e.ordinal()] <= 5 || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
+        if (passive(e) || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
         String key = p.getUniqueId() + e.name();
         long left = ready.getOrDefault(key, 0L) - System.currentTimeMillis();
         if (left > 0) { plugin.msg(p, "Aghanim ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
@@ -344,7 +369,7 @@ public class Mythics implements Listener, CommandExecutor {
         if (fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !owns(p, Element.GALE)) return;
         String key = p.getUniqueId() + Element.GALE.name();
         if (ready.getOrDefault(key, 0L) > System.currentTimeMillis()) return;
-        ready.put(key, System.currentTimeMillis() + 5000);
+        ready.put(key, System.currentTimeMillis() + COOLDOWN[Element.GALE.ordinal()] * 1000L);
         double bonus = fall <= 3 ? 4 * fall : fall <= 8 ? 12 + 2 * (fall - 3) : 22 + (fall - 8);
         ev.setDamage(ev.getDamage() + bonus * 0.55);
         p.setFallDistance(0);
@@ -436,6 +461,12 @@ public class Mythics implements Listener, CommandExecutor {
 
     @EventHandler public void quit(PlayerQuitEvent ev) { restoreAll(ev.getPlayer()); }
 
+    // last line of defence: converted armour never reaches the ground
+    @EventHandler public void spawned(ItemSpawnEvent ev) {
+        ItemStack s = ev.getEntity().getItemStack();
+        if (converted(s)) ev.getEntity().setItemStack(restore(s));
+    }
+
     void shutdown() {
         Bukkit.getOnlinePlayers().forEach(this::restoreAll);
         new ArrayList<>(water.keySet()).forEach(this::drain);
@@ -444,7 +475,15 @@ public class Mythics implements Listener, CommandExecutor {
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p) || !p.isOp() || args.length != 1) return false;
-        try { Economy.give(p, item(Arrays.stream(Element.values()).filter(x -> x.title.equalsIgnoreCase(args[0])).findFirst().orElseThrow(IllegalArgumentException::new))); } catch (IllegalArgumentException ex) { return false; }
+        if (args[0].equalsIgnoreCase("reset")) {
+            plugin.book.resetClaims();
+            p.sendMessage("Aghanim records cleared.");
+            return true;
+        }
+        Element chosen = Arrays.stream(Element.values()).filter(x -> x.title.equalsIgnoreCase(args[0])).findFirst().orElse(null);
+        if (chosen == null) return false;
+        if (plugin.book.claim(chosen)) Economy.give(p, item(chosen));
+        else p.sendMessage("That Aghanim already exists.");
         return true;
     }
 }

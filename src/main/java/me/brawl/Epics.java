@@ -22,15 +22,14 @@ import org.bukkit.potion.PotionEffectType;
 public class Epics implements Listener, CommandExecutor {
     private static final String[] IDS = {"refresher", "lotus", "madness", "blink", "piercing", "waterbook"};
     private static final String[] NAMES = {"Refresher", "Healing Lotus", "Helmet of Madness", "Blink Dagger", "Piercing Light", "Water Protection"};
-    private static final String[] INFO = {"/item 1: reset ability cooldowns (10 min)", "/item 2: healing zone for 10s (90s)",
-            "/item 3: 15s of double attack speed, silenced (90s)", "/item 4: throw to teleport (60s)",
-            "Ignores creep armour, shreds player armour", "Combine with armour in an anvil (max 4)"};
     private static final int[] COOLDOWN = {600, 90, 90, 60};
-
-    private static class ListMenu implements InventoryHolder {
-        Inventory inv;
-        public Inventory getInventory() { return inv; }
-    }
+    private static final String[][] DETAIL = {
+        {"Right-click or /item 1.", "Instantly resets your power and Aghanim cooldowns.", "Cooldown: 10 minutes."},
+        {"Right-click or /item 2.", "Plants a lotus that heals you and teammates within 5 blocks for 10 seconds.", "Cooldown: 90s."},
+        {"Right-click or /item 3.", "For 15s: double attack speed and Protection II iron helmet armour, but your abilities are silenced.", "Cooldown: 90s."},
+        {"Right-click or /item 4.", "Throw it and teleport where it lands. Gives Speed I and 20% attack speed for 5s. Fails if a player hit you in the last 5s.", "Cooldown: 60s."},
+        {"Arrows ignore creep armour and cut a player's armour by 20% for 5s.", "Cannot have Multishot."},
+        {"Put in an anvil with armour.", "Less drowning and Hydro damage. Stacks to level IV.", "Lets cursed Pyro players swim."}};
 
     private final BrawlPlugin plugin;
     private final NamespacedKey epic, arrow, dagger, madness, dash, shred;
@@ -67,7 +66,7 @@ public class Epics implements Listener, CommandExecutor {
         ItemStack stack = new ItemStack(i == 4 ? Material.CROSSBOW : Material.PAPER);
         var meta = stack.getItemMeta();
         meta.displayName(Component.text(NAMES[i], NamedTextColor.LIGHT_PURPLE));
-        meta.lore(List.of(Component.text(INFO[i], NamedTextColor.GRAY)));
+        meta.lore(Text.wrap(DETAIL[i]));
         meta.setMaxStackSize(1);
         if (i != 4) meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
         meta.getPersistentDataContainer().set(epic, PersistentDataType.STRING, IDS[i]);
@@ -158,7 +157,7 @@ public class Epics implements Listener, CommandExecutor {
     @EventHandler public void rightClick(PlayerInteractEvent ev) {
         if (!ev.getAction().isRightClick()) return;
         String id = id(ev.getItem());
-        if (id == null || id.equals("piercing")) return;
+        if (id == null || id.equals("piercing") || Relics.usingBlock(ev)) return;
         ev.setCancelled(true);
         int i = Arrays.asList(IDS).indexOf(id);
         if (i >= 0 && i < 4) use(ev.getPlayer(), i);
@@ -260,25 +259,9 @@ public class Epics implements Listener, CommandExecutor {
 
     // ---- /mythics, /item, /epic ----
 
-    @EventHandler public void listClick(InventoryClickEvent ev) {
-        if (ev.getView().getTopInventory().getHolder() instanceof ListMenu) ev.setCancelled(true);
-    }
-
-    @EventHandler public void listDrag(InventoryDragEvent ev) {
-        if (ev.getView().getTopInventory().getHolder() instanceof ListMenu) ev.setCancelled(true);
-    }
-
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) return false;
         switch (cmd.getName()) {
-            case "mythics" -> {
-                ListMenu menu = new ListMenu();
-                menu.inv = Bukkit.createInventory(menu, 45, Component.text("Mythic and Epic items"));
-                for (Element e : Element.values()) menu.inv.setItem(e.ordinal(), plugin.mythics.item(e));
-                for (int i = 0; i < IDS.length; i++) menu.inv.setItem(18 + i, item(i));
-                for (int i = 0; i < 3; i++) menu.inv.setItem(27 + i, plugin.relics.item(i));
-                p.openInventory(menu.inv);
-            }
             case "item" -> {
                 if (args.length != 1 || !args[0].matches("[1-6]")) return false;
                 int n = Integer.parseInt(args[0]);

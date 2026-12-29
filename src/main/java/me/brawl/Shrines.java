@@ -27,6 +27,7 @@ public class Shrines implements Listener {
     private final YamlConfiguration data;
     private final Map<String, Shrine> shrines = new HashMap<>();
     private final Set<UUID> marked = new HashSet<>();
+    private final Map<String, org.bukkit.entity.ItemDisplay> scepters = new HashMap<>();
 
     Shrines(BrawlPlugin plugin) {
         this.plugin = plugin;
@@ -64,6 +65,15 @@ public class Shrines implements Listener {
             d.setPersistent(false);
         });
         block.getChunk().addPluginChunkTicket(plugin);
+        if (e == null) scepters.put(id, block.getWorld().spawn(block.getLocation().add(0.5, 1.8, 0.5), org.bukkit.entity.ItemDisplay.class, d -> {
+            ItemStack icon = new ItemStack(Material.PAPER);
+            var meta = icon.getItemMeta();
+            meta.setItemModel(new NamespacedKey("brawl", "aghanim_scepter"));
+            icon.setItemMeta(meta);
+            d.setItemStack(icon);
+            d.setBillboard(org.bukkit.entity.Display.Billboard.CENTER);
+            d.setPersistent(false);
+        }));
         BossBar bar = BossBar.bossBar(Component.text((e == null ? "Aghanim's Scepter" : e.title + " Aghanim") + " at " + block.getX() + " " + block.getY() + " "
                 + block.getZ() + " (" + block.getWorld().getName() + ")", e == null ? NamedTextColor.AQUA : e.color), 1f, BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS);
         Bukkit.getOnlinePlayers().forEach(p -> p.showBossBar(bar));
@@ -78,6 +88,8 @@ public class Shrines implements Listener {
         s.block().setType(Material.AIR);
         s.glow().remove();
         s.beam().remove();
+        var floating = scepters.remove(id);
+        if (floating != null) floating.remove();
         s.block().getChunk().removePluginChunkTicket(plugin);
         Bukkit.getOnlinePlayers().forEach(p -> p.hideBossBar(s.bar()));
         data.set(id, null);
@@ -173,5 +185,5 @@ public class Shrines implements Listener {
         }
     }
 
-    void shutdown() { shrines.values().forEach(s -> { s.glow().remove(); s.beam().remove(); }); }
+    void shutdown() { scepters.values().forEach(org.bukkit.entity.Entity::remove); shrines.values().forEach(s -> { s.glow().remove(); s.beam().remove(); }); }
 }

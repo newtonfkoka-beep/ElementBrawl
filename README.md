@@ -36,3 +36,10 @@ Elements: Pyro, Hydro, Dendro, Electro, Anemo, Geo, Helio, Erebo, Etherio, Draco
 Op: /randomize aghanim, /relic <stormbreaker|hammer|dragonbane>, /aghanim <element>
 /item 5 Power of Lightning, /item 6 Dragon Style, sneak + right-click Dragon's Bane drinks its breath.
 /brawl hud toggles icon cooldown bars (texture pack required). Aghanim recipes were removed.
+
+## Version 7
+/mythics (ops click to take, others click for recipes), /recipe (also /recipes), /skillpoints, /skilltree
+Each Aghanim exists once. Op: /aghanim reset clears the record.
+
+## Version 8
+Cooldowns match the cooldown chart. Art bars are on by default (texture pack needed); /brawl hud switches to text.

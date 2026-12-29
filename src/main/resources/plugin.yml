@@ -1,5 +1,5 @@
 name: ElementBrawl
-version: '6.0'
+version: '8.0'
 main: me.brawl.BrawlPlugin
 api-version: '26.3'
 commands:
@@ -24,7 +24,7 @@ commands:
   creep:
     usage: '/creep <1-4> (op)'
   aghanim:
-    usage: '/aghanim <element> (op)'
+    usage: '/aghanim <element|reset> (op)'
   mythics:
     usage: '/mythics'
   item:
@@ -37,3 +37,10 @@ commands:
     usage: '/relic <stormbreaker|hammer|dragonbane> (op)'
   randomize:
     usage: '/randomize aghanim (op)'
+  recipe:
+    usage: '/recipe'
+    aliases: [recipes]
+  skillpoints:
+    usage: '/skillpoints'
+  skilltree:
+    usage: '/skilltree'

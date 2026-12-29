@@ -22,6 +22,20 @@ public class Relics implements Listener, CommandExecutor {
     private static final String[] NAMES = {"Stormbreaker", "Heavy Hammer", "Dragon's Bane"};
     private static final Material[] BASE = {Material.NETHERITE_AXE, Material.MACE, Material.NETHERITE_SWORD};
 
+    private static final String[][] DETAIL = {
+        {"Every 5th hit: lightning, 2.5 hearts and a 0.75s stun.", "Every 8th hit: the strike bounces between targets 3 more times.",
+         "Right-click or /item 5: Power of Lightning. Double attack speed and 16 fast strikes (2 hearts, 1.25s stun). Cooldown: 15s."},
+        {"Hits for 10 hearts before armour, once every 8s, with huge knockback. Unbreakable.",
+         "Each hit costs you 1 heart and 1 hunger. It can't kill you."},
+        {"Every 4th hit leaves dragon's breath. Standing in it gives Regeneration.",
+         "Sneak + right-click inside it to drink: Strength II, Speed II, Absorption IV for 15s.",
+         "Right-click or /item 6: Dragon Style. Be a dragon for 10s and ram for 4 hearts with a 2.5s stun. Cooldown: 12s."}};
+
+    /** True when the click is meant for a chest, door or similar block. */
+    static boolean usingBlock(PlayerInteractEvent ev) {
+        return ev.getClickedBlock() != null && ev.getClickedBlock().getType().isInteractable() && !ev.getPlayer().isSneaking();
+    }
+
     private final BrawlPlugin plugin;
     private final NamespacedKey key, speed;
     private final Map<String, Long> ready = new HashMap<>();
@@ -50,6 +64,7 @@ public class Relics implements Listener, CommandExecutor {
         var meta = stack.getItemMeta();
         meta.displayName(Component.text(NAMES[i], NamedTextColor.GOLD));
         meta.setUnbreakable(true);
+        meta.lore(Text.wrap(DETAIL[i]));
         meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
         meta.getPersistentDataContainer().set(key, PersistentDataType.STRING, IDS[i]);
         if (i == 1) // base speed 4.0, so -3.75 leaves 0.25 attacks a second
@@ -78,6 +93,15 @@ public class Relics implements Listener, CommandExecutor {
         plugin.mythics.stun(t, stunMillis);
     }
 
+    /** Weapon in hand as {bar number, ms left, cooldown ms}, or null. */
+    long[] heldBar(Player p) {
+        String weapon = id(p.getInventory().getItemInMainHand());
+        if (weapon == null) return null;
+        int i = weapon.equals("dragonbane") ? 0 : weapon.equals("stormbreaker") ? 1 : 2;
+        long left = Math.max(0, ready.getOrDefault(p.getUniqueId() + weapon, 0L) - System.currentTimeMillis());
+        return new long[]{40 + i, left, new long[]{12_000, 15_000, 8_000}[i]};
+    }
+
     /** /item 5 = Power of Lightning, /item 6 = Dragon Style. */
     void active(Player p, int which) {
         if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.mythics.blocked(p) || plugin.powers.busy(p)) return;
@@ -86,7 +110,7 @@ public class Relics implements Listener, CommandExecutor {
             plugin.msg(p, "You don't have that weapon", NamedTextColor.RED);
             return;
         }
-        if (cooling(p, need, 120)) return;
+        if (cooling(p, need, which == 5 ? 15 : 12)) return;
         if (which == 5) lightning(p);
         else dragon(p);
     }
@@ -189,9 +213,9 @@ public class Relics implements Listener, CommandExecutor {
         String weapon = id(p.getInventory().getItemInMainHand());
         if (weapon == null) return;
         if (weapon.equals("hammer")) {
-            if (cooling(p, "hammer", 4)) { ev.setCancelled(true); return; }
+            if (cooling(p, "hammer", 8)) { ev.setCancelled(true); return; }
             ev.setDamage(20);
-            p.setCooldown(p.getInventory().getItemInMainHand(), 80);
+            p.setCooldown(p.getInventory().getItemInMainHand(), 160);
             p.setFoodLevel(Math.max(0, p.getFoodLevel() - 2));
             p.setHealth(Math.max(1, p.getHealth() - 2)); // can never kill the user
             Bukkit.getScheduler().runTask(plugin, () -> t.setVelocity(p.getLocation().getDirection().setY(0).multiply(2.2).setY(0.8)));
@@ -228,7 +252,7 @@ public class Relics implements Listener, CommandExecutor {
     @EventHandler public void rightClick(PlayerInteractEvent ev) {
         if (!ev.getAction().isRightClick()) return;
         String weapon = id(ev.getItem());
-        if (weapon == null || weapon.equals("hammer")) return;
+        if (weapon == null || weapon.equals("hammer") || usingBlock(ev)) return;
         ev.setCancelled(true);
         Player p = ev.getPlayer();
         if (weapon.equals("stormbreaker")) { active(p, 5); return; }
