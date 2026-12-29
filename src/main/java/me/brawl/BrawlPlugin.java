@@ -23,6 +23,8 @@ public class BrawlPlugin extends JavaPlugin {
     Shrines shrines;
     Epics epics;
     Curses curses;
+    Relics relics;
+    AghanimEvent event;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -37,6 +39,12 @@ public class BrawlPlugin extends JavaPlugin {
         shrines = new Shrines(this);
         epics = new Epics(this);
         curses = new Curses(this);
+        relics = new Relics(this);
+        event = new AghanimEvent(this);
+        getServer().getPluginManager().registerEvents(relics, this);
+        getServer().getPluginManager().registerEvents(event, this);
+        getCommand("relic").setExecutor(relics);
+        getCommand("randomize").setExecutor(event);
         for (var listener : List.of(shrines, epics, curses)) getServer().getPluginManager().registerEvents(listener, this);
         for (String name : List.of("mythics", "item", "epic")) getCommand(name).setExecutor(epics);
         getCommand("spawncreeps").setExecutor(creeps);
@@ -58,7 +66,7 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -113,6 +121,7 @@ public class BrawlPlugin extends JavaPlugin {
                 else p.sendMessage("You already have an element. Use a Reroll Core to change it.");
             }
             case "skills" -> progress.openTree(p);
+            case "hud" -> progress.toggleHud(p);
             case "give" -> {
                 if (!p.isOp() || args.length != 2 || !args[1].matches("reroll|tome")) return false;
                 p.getInventory().addItem(progress.custom(args[1]));

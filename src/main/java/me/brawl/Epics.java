@@ -273,14 +273,17 @@ public class Epics implements Listener, CommandExecutor {
         switch (cmd.getName()) {
             case "mythics" -> {
                 ListMenu menu = new ListMenu();
-                menu.inv = Bukkit.createInventory(menu, 36, Component.text("Mythic and Epic items"));
+                menu.inv = Bukkit.createInventory(menu, 45, Component.text("Mythic and Epic items"));
                 for (Element e : Element.values()) menu.inv.setItem(e.ordinal(), plugin.mythics.item(e));
                 for (int i = 0; i < IDS.length; i++) menu.inv.setItem(18 + i, item(i));
+                for (int i = 0; i < 3; i++) menu.inv.setItem(27 + i, plugin.relics.item(i));
                 p.openInventory(menu.inv);
             }
             case "item" -> {
-                if (args.length != 1 || !args[0].matches("[1-4]")) return false;
-                use(p, Integer.parseInt(args[0]) - 1);
+                if (args.length != 1 || !args[0].matches("[1-6]")) return false;
+                int n = Integer.parseInt(args[0]);
+                if (n > 4) plugin.relics.active(p, n);
+                else use(p, n - 1);
             }
             case "epic" -> {
                 int i = args.length == 1 ? Arrays.asList(IDS).indexOf(args[0]) : -1;

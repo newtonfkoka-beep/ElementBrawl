@@ -20,7 +20,7 @@ import org.bukkit.inventory.ItemStack;
 
 /** Aghanim ownership: killers take them, other deaths leave a glowing barrel shrine. */
 public class Shrines implements Listener {
-    private record Shrine(Element element, Block block, BlockDisplay glow, BossBar bar) {}
+    private record Shrine(Element element, Block block, BlockDisplay glow, BlockDisplay beam, BossBar bar) {}
 
     private final BrawlPlugin plugin;
     private final File file;
@@ -34,7 +34,8 @@ public class Shrines implements Listener {
         data = YamlConfiguration.loadConfiguration(file);
         for (String id : data.getKeys(false)) {
             Location at = data.getLocation(id + ".at");
-            if (at != null && at.getWorld() != null) show(id, Element.valueOf(data.getString(id + ".element")), at.getBlock());
+            String name = data.getString(id + ".element");
+            if (at != null && at.getWorld() != null) show(id, "NONE".equals(name) ? null : Element.valueOf(name), at.getBlock());
         }
     }
 
@@ -50,13 +51,38 @@ public class Shrines implements Listener {
             shape.getScale().set(1.01f, 1.01f, 1.01f);
             d.setTransformation(shape);
             d.setGlowing(true);
-            d.setGlowColorOverride(Color.fromRGB(e.color.value()));
+            d.setGlowColorOverride(e == null ? Color.AQUA : Color.fromRGB(e.color.value()));
+            d.setViewRange(8f);
             d.setPersistent(false);
         });
-        BossBar bar = BossBar.bossBar(Component.text(e.title + " Aghanim dropped at " + block.getX() + " " + block.getY() + " "
-                + block.getZ() + " (" + block.getWorld().getName() + ")", e.color), 1f, BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS);
+        BlockDisplay beam = block.getWorld().spawn(block.getLocation().add(0.35, 1, 0.35), BlockDisplay.class, d -> {
+            d.setBlock(Material.SEA_LANTERN.createBlockData());
+            var shape = d.getTransformation();
+            shape.getScale().set(0.3f, 256f, 0.3f);
+            d.setTransformation(shape);
+            d.setViewRange(16f);
+            d.setPersistent(false);
+        });
+        block.getChunk().addPluginChunkTicket(plugin);
+        BossBar bar = BossBar.bossBar(Component.text((e == null ? "Aghanim's Scepter" : e.title + " Aghanim") + " at " + block.getX() + " " + block.getY() + " "
+                + block.getZ() + " (" + block.getWorld().getName() + ")", e == null ? NamedTextColor.AQUA : e.color), 1f, BossBar.Color.YELLOW, BossBar.Overlay.PROGRESS);
         Bukkit.getOnlinePlayers().forEach(p -> p.showBossBar(bar));
-        shrines.put(id, new Shrine(e, block, glow, bar));
+        shrines.put(id, new Shrine(e, block, glow, beam, bar));
+    }
+
+    void createScepter(Location at) { create(null, at); }
+
+    boolean take(String id) {
+        Shrine s = shrines.remove(id);
+        if (s == null) return false;
+        s.block().setType(Material.AIR);
+        s.glow().remove();
+        s.beam().remove();
+        s.block().getChunk().removePluginChunkTicket(plugin);
+        Bukkit.getOnlinePlayers().forEach(p -> p.hideBossBar(s.bar()));
+        data.set(id, null);
+        save();
+        return true;
     }
 
     private void create(Element e, Location death) {
@@ -66,7 +92,7 @@ public class Shrines implements Listener {
         // never overwrite a player's block
         while (!block.getType().isAir() && !block.isLiquid() && block.getY() < w.getMaxHeight() - 1) block = block.getRelative(0, 1, 0);
         String id = UUID.randomUUID().toString();
-        data.set(id + ".element", e.name());
+        data.set(id + ".element", e == null ? "NONE" : e.name());
         data.set(id + ".at", block.getLocation());
         save();
         show(id, e, block);
@@ -93,7 +119,7 @@ public class Shrines implements Listener {
     }
 
     /** Full inventory: the item in the last hotbar slot is dropped to make room. */
-    private void force(Player p, ItemStack item) {
+    void force(Player p, ItemStack item) {
         if (p.getInventory().addItem(item).isEmpty()) return;
         for (int slot = 8; slot >= 0; slot--) {
             ItemStack old = p.getInventory().getItem(slot);
@@ -111,14 +137,12 @@ public class Shrines implements Listener {
             Shrine s = entry.getValue();
             if (!s.block().equals(ev.getClickedBlock())) continue;
             ev.setCancelled(true);
-            force(ev.getPlayer(), plugin.mythics.item(s.element()));
-            s.block().setType(Material.AIR);
-            s.glow().remove();
-            Bukkit.getOnlinePlayers().forEach(p -> p.hideBossBar(s.bar()));
-            data.set(entry.getKey(), null);
-            save();
-            Bukkit.broadcast(Component.text(ev.getPlayer().getName() + " claimed the " + s.element().title + " Aghanim", s.element().color));
-            shrines.remove(entry.getKey());
+            if (s.element() == null) plugin.event.openChoice(ev.getPlayer(), entry.getKey());
+            else {
+                force(ev.getPlayer(), plugin.mythics.item(s.element()));
+                Bukkit.broadcast(Component.text(ev.getPlayer().getName() + " claimed the " + s.element().title + " Aghanim", s.element().color));
+                take(entry.getKey());
+            }
             return;
         }
     }
@@ -149,5 +173,5 @@ public class Shrines implements Listener {
         }
     }
 
-    void shutdown() { shrines.values().forEach(s -> s.glow().remove()); }
+    void shutdown() { shrines.values().forEach(s -> { s.glow().remove(); s.beam().remove(); }); }
 }

@@ -30,3 +30,9 @@ Skill point cap: 20. Recipes are in Epics.java (shape strings, top row / middle 
 Debuff: 3 deaths in 30 min = 10 min. Ember sinks and is hurt in water (Water Protection stops it),
 Tide/Thorn +50% fire damage, Volt hurt in water, Stone +50% blast, Gale slowness, Dawn weak at night,
 Umbra weak by day, Arcane no elixir regen, Wyrm mining fatigue.
+
+## Version 6
+Elements: Pyro, Hydro, Dendro, Electro, Anemo, Geo, Helio, Erebo, Etherio, Draco.
+Op: /randomize aghanim, /relic <stormbreaker|hammer|dragonbane>, /aghanim <element>
+/item 5 Power of Lightning, /item 6 Dragon Style, sneak + right-click Dragon's Bane drinks its breath.
+/brawl hud toggles icon cooldown bars (texture pack required). Aghanim recipes were removed.

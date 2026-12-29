@@ -41,14 +41,6 @@ public class Mythics implements Listener, CommandExecutor {
         this.plugin = plugin;
         aghanim = new NamespacedKey(plugin, "aghanim");
         original = new NamespacedKey(plugin, "original_armor");
-        for (Element e : Element.values()) {
-            ShapedRecipe r = new ShapedRecipe(new NamespacedKey(plugin, "aghanim_" + e.name().toLowerCase(Locale.ROOT)), item(e));
-            r.shape("NDN", "DXD", "NDN");
-            r.setIngredient('N', Material.NETHERITE_SCRAP);
-            r.setIngredient('D', Material.DIAMOND_BLOCK);
-            r.setIngredient('X', CORE[e.ordinal()]);
-            Bukkit.addRecipe(r);
-        }
     }
 
     ItemStack item(Element e) {
@@ -259,17 +251,17 @@ public class Mythics implements Listener, CommandExecutor {
                 if (struck.merge(t.getUniqueId(), 1, Integer::sum) > 6) continue;
                 t.getWorld().strikeLightningEffect(t.getLocation());
                 damage(p, t, 1.5);
-                stun(t);
+                stun(t, 500);
             }
         });
     }
 
-    private void stun(LivingEntity t) {
-        stunned.put(t.getUniqueId(), System.currentTimeMillis() + 500);
+    void stun(LivingEntity t, long millis) {
+        stunned.merge(t.getUniqueId(), System.currentTimeMillis() + millis, Math::max);
         t.setVelocity(new Vector());
         if (t instanceof Mob mob && mob.hasAI()) {
             mob.setAI(false);
-            Bukkit.getScheduler().runTaskLater(plugin, () -> mob.setAI(true), 10L);
+            Bukkit.getScheduler().runTaskLater(plugin, () -> mob.setAI(true), millis / 50);
         }
     }
 
@@ -332,6 +324,12 @@ public class Mythics implements Listener, CommandExecutor {
 
     @EventHandler public void rightClick(PlayerInteractEvent ev) {
         ItemStack s = ev.getItem();
+        Element held = elementOf(s);
+        if (held != null && ev.getAction().isRightClick() && plugin.element(ev.getPlayer()) != held) {
+            plugin.choose(ev.getPlayer(), held); // later holders change element, without the max tier
+            ev.setCancelled(true);
+            return;
+        }
         if (!ev.getAction().isRightClick() || s == null || !s.hasItemMeta()
                 || !s.getItemMeta().getPersistentDataContainer().has(aghanim, PersistentDataType.STRING)) return;
         ev.setCancelled(true);
@@ -446,7 +444,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p) || !p.isOp() || args.length != 1) return false;
-        try { Economy.give(p, item(Element.valueOf(args[0].toUpperCase(Locale.ROOT)))); } catch (IllegalArgumentException ex) { return false; }
+        try { Economy.give(p, item(Arrays.stream(Element.values()).filter(x -> x.title.equalsIgnoreCase(args[0])).findFirst().orElseThrow(IllegalArgumentException::new))); } catch (IllegalArgumentException ex) { return false; }
         return true;
     }
 }

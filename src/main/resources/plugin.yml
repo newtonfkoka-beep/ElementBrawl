@@ -1,5 +1,5 @@
 name: ElementBrawl
-version: '5.0'
+version: '6.0'
 main: me.brawl.BrawlPlugin
 api-version: '26.3'
 commands:
@@ -28,8 +28,12 @@ commands:
   mythics:
     usage: '/mythics'
   item:
-    usage: '/item <1-4>'
+    usage: '/item <1-6>'
   epic:
     usage: '/epic <id> (op)'
   spawncreeps:
     usage: '/spawncreeps <tier> <amount> (op)'
+  relic:
+    usage: '/relic <stormbreaker|hammer|dragonbane> (op)'
+  randomize:
+    usage: '/randomize aghanim (op)'

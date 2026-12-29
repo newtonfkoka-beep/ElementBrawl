@@ -60,6 +60,24 @@ public class Progress implements Listener {
     }
 
     int points(Player p) { return get(p, points); }
+    void maxOut(Player p) { set(p, nodes, (1 << NODES.length) - 1); }
+
+    void toggleHud(Player p) {
+        var key = new NamespacedKey(plugin, "icon_hud");
+        boolean on = !p.getPersistentDataContainer().has(key, PersistentDataType.BYTE);
+        if (on) p.getPersistentDataContainer().set(key, PersistentDataType.BYTE, (byte) 1);
+        else p.getPersistentDataContainer().remove(key);
+        p.sendMessage(on ? "Icon bars on (needs the texture pack)." : "Text bars on.");
+    }
+
+    /** Element icon plus a textured bar, drawn with the pack's brawl:hud font. */
+    private Component iconBar(Element e, int slot, float fill, boolean open) {
+        var font = net.kyori.adventure.key.Key.key("brawl", "hud");
+        int filled = open ? (int) (fill * 10) : 0;
+        String bar = "\uE010".repeat(filled) + "\uE011".repeat(10 - filled);
+        return Component.text(String.valueOf((char) (0xE000 + e.ordinal())) + (slot + 1), NamedTextColor.WHITE).font(font)
+                .append(Component.text(bar, e.color).font(font)).append(Component.text("   "));
+    }
     static final int MAX_POINTS = 20;
     void addPoints(Player p, int amount) { set(p, points, Math.min(MAX_POINTS, get(p, points) + amount)); }
 
@@ -220,6 +238,10 @@ public class Progress implements Listener {
             }
             Component line = Component.empty();
             for (int s = 0; s < 2; s++) {
+                if (p.getPersistentDataContainer().has(new NamespacedKey(plugin, "icon_hud"), PersistentDataType.BYTE)) {
+                    line = line.append(iconBar(e, s, fill[s], unlocked(p, s)));
+                    continue;
+                }
                 String state = !unlocked(p, s) ? "LOCKED" : "|".repeat((int) (fill[s] * 15)) + (left[s] > 0 ? " " + (left[s] / 1000 + 1) + "s" : " READY");
                 line = line.append(Component.text((s + 1) + " " + e.actives[s].split("\\|")[0] + " " + state + "   ",
                         left[s] == 0 && unlocked(p, s) ? e.color : NamedTextColor.GRAY));
