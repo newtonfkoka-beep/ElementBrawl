@@ -31,7 +31,8 @@ public class Listeners implements Listener {
             else {
                 plugin.choose(p, menu.shown);
                 p.closeInventory();
-                p.sendMessage("You are now " + menu.shown.title + ". Try /brawl info and /brawl skills");
+                p.sendMessage(net.kyori.adventure.text.Component.text("You are now " + menu.shown.title + "!", menu.shown.color)
+                        .decorate(net.kyori.adventure.text.format.TextDecoration.BOLD));
             }
         });
     }
@@ -44,7 +45,7 @@ public class Listeners implements Listener {
     public void damage(EntityDamageEvent ev) {
         if (!(ev.getEntity() instanceof Player p)) return;
         if (plugin.powers.busy(p) || plugin.powers.shielded.remove(p.getUniqueId())) { ev.setCancelled(true); return; }
-        Element e = plugin.element(p);
+        Element e = plugin.progress.passive(p);
         if (e == null) return;
         DamageCause c = ev.getCause();
         if (e == Element.EMBER && (c == DamageCause.FIRE || c == DamageCause.FIRE_TICK || c == DamageCause.LAVA || c == DamageCause.HOT_FLOOR)) {
@@ -68,11 +69,11 @@ public class Listeners implements Listener {
         if (!(ev.getDamager() instanceof Player p) || !(ev.getEntity() instanceof LivingEntity t)) return;
         if (plugin.powers.busy(p)) { ev.setCancelled(true); return; }
         if (ev.getCause() != DamageCause.ENTITY_ATTACK) return;
-        if (t instanceof Player o && plugin.element(o) == Element.STONE && o.isSneaking()) {
+        if (t instanceof Player o && plugin.progress.passive(o) == Element.STONE && o.isSneaking()) {
             plugin.powers.abilityDamage = true;
             try { p.damage(ev.getDamage() * 0.25, o); } finally { plugin.powers.abilityDamage = false; }
         }
-        Element e = plugin.element(p);
+        Element e = plugin.progress.passive(p);
         if (e == null || !charged.contains(p.getUniqueId())) return; // only charged hits count
         boolean same = t.getUniqueId().equals(lastTarget.put(p.getUniqueId(), t.getUniqueId()));
         int hits = combo.merge(p.getUniqueId(), 1, Integer::sum);
@@ -94,20 +95,20 @@ public class Listeners implements Listener {
     }
 
     @EventHandler public void food(FoodLevelChangeEvent ev) {
-        if (ev.getEntity() instanceof Player p && plugin.element(p) == Element.DAWN && ev.getFoodLevel() > p.getFoodLevel())
+        if (ev.getEntity() instanceof Player p && plugin.progress.passive(p) == Element.DAWN && ev.getFoodLevel() > p.getFoodLevel())
             plugin.getServer().getScheduler().runTask(plugin, () -> p.setSaturation(Math.min(p.getFoodLevel(), p.getSaturation() + 1)));
     }
 
     @EventHandler public void potion(EntityPotionEffectEvent ev) {
         if (!(ev.getEntity() instanceof Player p) || ev.getCause() != EntityPotionEffectEvent.Cause.POTION_DRINK) return;
         var effect = ev.getNewEffect();
-        if (effect == null || plugin.element(p) != Element.ARCANE || effect.getType().getCategory() != PotionEffectTypeCategory.BENEFICIAL) return;
+        if (effect == null || plugin.progress.passive(p) != Element.ARCANE || effect.getType().getCategory() != PotionEffectTypeCategory.BENEFICIAL) return;
         plugin.getServer().getScheduler().runTask(plugin, () -> p.addPotionEffect(effect.withDuration(effect.getDuration() * 3 / 2)));
     }
 
     @EventHandler public void move(PlayerMoveEvent ev) {
         Player p = ev.getPlayer();
-        if (plugin.element(p) != Element.THORN || !p.isSneaking()) return;
+        if (plugin.progress.passive(p) != Element.THORN || !p.isSneaking()) return;
         var ahead = p.getLocation().getDirection().setY(0);
         if (ahead.lengthSquared() > 0.01 && p.getLocation().add(ahead.normalize().multiply(0.5)).getBlock().getType().isSolid()) {
             p.setVelocity(p.getVelocity().setY(0.25));

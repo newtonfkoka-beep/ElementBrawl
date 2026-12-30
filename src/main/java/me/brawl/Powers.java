@@ -43,6 +43,7 @@ public class Powers {
     }
 
     static boolean enemy(Player p, Entity t) {
+        if (t.getPersistentDataContainer().has(new NamespacedKey("elementbrawl", "shopowner"), org.bukkit.persistence.PersistentDataType.BYTE)) return false;
         if (!(t instanceof LivingEntity) || t instanceof ArmorStand || t.equals(p) || ally(p, t)) return false;
         return !(t instanceof Player o) || o.getGameMode() == GameMode.SURVIVAL || o.getGameMode() == GameMode.ADVENTURE;
     }
@@ -171,14 +172,13 @@ public class Powers {
 
     boolean cast(Player p, Element e, int slot) {
         p.getWorld().spawnParticle(accent(e), p.getLocation().add(0, 1, 0), 40, 0.8, 0.8, 0.8, 0.1);
-        if (e == Element.UMBRA) effect(p, PotionEffectType.HASTE, 5, 2);
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_EVOKER_CAST_SPELL, 1f, 1f);
         if (slot == 2) return ultimate(p, e);
         boolean first = slot == 0;
         switch (e) {
             case EMBER -> {
                 if (!first) dash(p, e, 1.6, 2, t -> {});
-                else { LivingEntity t = aimed(p, 8); if (t == null) return false; hit(p, t, 3); t.setFireTicks(60); }
+                else { LivingEntity t = aimed(p, 8); if (t == null) return false; hit(p, t, 3); plugin.extras.burn(p, t); }
             }
             case TIDE -> {
                 if (first) {
@@ -203,14 +203,14 @@ public class Powers {
                 } else {
                     Location at = aimPoint(p, 15);
                     p.getWorld().spawnParticle(e.particle, at, 50, 2, 1, 2, 0);
-                    for (LivingEntity t : enemies(p, at, 5)) { pull(t, at); effect(t, PotionEffectType.SLOWNESS, 4, 3); }
+                    plugin.extras.seed(p, at);
                 }
             }
             case VOLT -> {
-                if (first) beam(p, e, 3);
+                if (first) plugin.extras.rocket(p);
                 else { p.setVelocity(p.getLocation().getDirection().setY(0).normalize().multiply(1.5).setY(0.2)); effect(p, PotionEffectType.SPEED, 4, 2); }
             }
-            case GALE -> { if (first) dash(p, e, 1.8, 2.5, t -> {}); else slam(p, e, 1.3, 4, 3, t -> {}); }
+            case GALE -> { if (first) dash(p, e, 1.8, 2.5, t -> {}); else plugin.extras.ready(p); }
             case STONE -> {
                 if (first) dash(p, e, 1.4, 2, t -> effect(t, PotionEffectType.SLOWNESS, 2, 5));
                 else {
@@ -226,17 +226,19 @@ public class Powers {
                 } else repeat(p, 9, i -> { if (i % 4 == 0) beam(p, e, 1.5); }, () -> {});
             }
             case UMBRA -> {
-                if (first) { LivingEntity t = aimed(p, 16); if (t == null) return false; pull(t, p.getLocation()); }
+                if (first) { LivingEntity t = aimed(p, 16); if (t == null) return false; plugin.extras.snare(p, t); }
                 else {
                     p.getWorld().playSound(p.getLocation(), Sound.ENTITY_WARDEN_SONIC_BOOM, 1f, 1f);
-                    burst(p, e, p.getLocation().add(p.getLocation().getDirection().multiply(4)), 4, 3, t -> effect(t, PotionEffectType.GLOWING, 4, 1));
+                    for (double d = 1; d <= 8; d += 1)
+                        p.getWorld().spawnParticle(Particle.SONIC_BOOM, p.getEyeLocation().add(p.getEyeLocation().getDirection().multiply(d)), 1);
+                    burst(p, e, p.getLocation().add(p.getLocation().getDirection().multiply(4)), 4, 4, t -> effect(t, PotionEffectType.GLOWING, 4, 1));
                 }
             }
             case ARCANE -> {
                 if (first) {
                     burst(p, e, aimPoint(p, 25), 3.5, 3, t -> {});
                     p.setVelocity(p.getLocation().getDirection().multiply(-0.9).setY(0.4));
-                } else beam(p, e, 2);
+                } else plugin.extras.daggers(p);
             }
             case WYRM -> {
                 if (first) dash(p, e, 1.3, 2, t -> {});
@@ -263,22 +265,14 @@ public class Powers {
             }
             case THORN -> burst(p, e, p.getLocation(), 10, 1, t -> { effect(t, PotionEffectType.POISON, 6, 2); effect(t, PotionEffectType.GLOWING, 6, 1); });
             case VOLT -> repeat(p, 24, i -> { if (i % 8 == 0) dash(p, e, 1.6, 2, t -> {}); }, () -> {});
-            case GALE -> {
-                Location at = p.getLocation();
-                Vector step = at.getDirection().setY(0).normalize();
-                Set<UUID> done = new HashSet<>();
-                repeat(p, 20, i -> {
-                    at.add(step);
-                    p.getWorld().spawnParticle(e.particle, at.clone().add(0, 1.5, 0), 40, 1, 1.5, 1, 0.05);
-                    for (LivingEntity t : enemies(p, at, 2.5))
-                        if (done.add(t.getUniqueId())) { hit(p, t, 3); t.setVelocity(new Vector(0, 1.2, 0)); }
-                }, () -> {});
-            }
+            case GALE -> plugin.extras.cyclone(p);
             case STONE -> {
                 Location c = p.getLocation();
                 List<Player> caged = new ArrayList<>(c.getWorld().getPlayers().stream()
                         .filter(o -> (o.equals(p) || enemy(p, o)) && o.getLocation().distanceSquared(c) <= 49).toList());
+                effect(p, PotionEffectType.RESISTANCE, 10, 2);
                 repeat(p, 100, i -> {
+                    for (Player o : caged) if (!o.equals(p) && o.isOnline()) effect(o, PotionEffectType.SLOWNESS, 1, 4);
                     for (int a = 0; a < 360; a += 12)
                         c.getWorld().spawnParticle(e.particle, c.clone().add(7 * Math.cos(Math.toRadians(a)), 1, 7 * Math.sin(Math.toRadians(a))), 1);
                     for (Player o : caged)
@@ -326,8 +320,8 @@ public class Powers {
 
     /** Once per second: continuous passives. */
     void tick(Player p) {
-        Element e = plugin.element(p);
-        if (e == null || p.isDead()) return;
+        Element e = plugin.progress.passive(p);
+        if (e == null || p.isDead()) { var none = p.getAttribute(Attribute.KNOCKBACK_RESISTANCE); if (none != null) none.setBaseValue(0); return; }
         var kb = p.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
         if (kb != null) kb.setBaseValue(e == Element.STONE ? 0.4 : 0);
         if (e == Element.TIDE) {

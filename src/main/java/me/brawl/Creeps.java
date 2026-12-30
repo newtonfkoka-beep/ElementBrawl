@@ -63,7 +63,7 @@ public class Creeps implements Listener, CommandExecutor {
 
     private int rollTier(Difficulty d) {
         int roll = ThreadLocalRandom.current().nextInt(100) + (d == Difficulty.HARD ? 10 : d == Difficulty.EASY ? -10 : 0);
-        return roll < 50 ? 1 : roll < 78 ? 2 : roll < 94 ? 3 : 4;
+        return roll < 20 ? 1 : roll < 45 ? 2 : roll < 75 ? 3 : 4;
     }
 
     void spawn(Location at, int tier) {

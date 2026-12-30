@@ -19,7 +19,7 @@ public class Book implements Listener, CommandExecutor {
     /** id, shape, then letter=MATERIAL pairs. Must match the registered recipes. */
     private static final String[][] RECIPES = {
         {"reroll", "ADA/DED/ADA", "A=AMETHYST_SHARD", "D=DIAMOND", "E=ENDER_PEARL"},
-        {"tome", "GLG/LBL/GLG", "G=GOLD_INGOT", "L=LAPIS_LAZULI", "B=BOOK"},
+        {"tome", "GLG/LBL/GLG", "G=GOLD_BLOCK", "L=DIAMOND", "B=BOOK"},
         {"refresher", "ADA/DND/ADA", "A=AMETHYST_BLOCK", "D=DIAMOND", "N=NETHER_STAR"},
         {"lotus", "EPE/PGP/EPE", "E=EMERALD", "P=PINK_PETALS", "G=GOLDEN_APPLE"},
         {"madness", "BRB/RHR/BRB", "B=BLAZE_POWDER", "R=REDSTONE_BLOCK", "H=IRON_HELMET"},

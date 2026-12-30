@@ -83,7 +83,10 @@ public class Economy implements Listener, CommandExecutor {
         if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
         switch (cmd.getName()) {
             case "balance" -> p.sendMessage("Balance: $" + balance(p));
-            case "shop" -> open(p, "main");
+            case "shop" -> {
+                if (p.isOp()) open(p, "main");
+                else p.sendMessage("Find a Shop Owner and right-click them.");
+            }
             case "withdraw" -> {
                 long n = args.length == 1 ? number(args[0]) : -1;
                 if (n < 0) return false;
@@ -146,14 +149,15 @@ public class Economy implements Listener, CommandExecutor {
 
     @EventHandler public void quit(PlayerQuitEvent ev) { boards.remove(ev.getPlayer().getUniqueId()); }
 
-    private void open(Player p, String page) {
+    void open(Player p, String page) {
         Shop shop = new Shop();
         shop.inv = Bukkit.createInventory(shop, 54, Component.text("Shop - " + page + " ($" + balance(p) + ")"));
         if (page.equals("main")) {
             link(shop, 20, Material.DIAMOND_CHESTPLATE, "armor");
             link(shop, 22, Material.DIAMOND_PICKAXE, "tools");
             link(shop, 24, Material.GOLDEN_APPLE, "food");
-            link(shop, 31, Material.ENCHANTED_BOOK, "enchants");
+            link(shop, 30, Material.ENCHANTED_BOOK, "enchants");
+            link(shop, 32, Material.COBWEB, "misc");
         } else {
             link(shop, 49, Material.ARROW, "main");
         }
@@ -193,6 +197,11 @@ public class Economy implements Listener, CommandExecutor {
                     offer(shop, 9 + i + (i / 5) * 4 + 2, book, (Integer) books[i][2]);
                 }
             }
+            case "misc" -> {
+                offer(shop, 20, new ItemStack(Material.COBWEB, 8), 120);
+                offer(shop, 22, new ItemStack(Material.WATER_BUCKET), 60);
+                offer(shop, 24, new ItemStack(Material.LAVA_BUCKET), 200);
+            }
             default -> {}
         }
         p.openInventory(shop.inv);
@@ -208,6 +217,7 @@ public class Economy implements Listener, CommandExecutor {
     }
 
     private void offer(Shop shop, int slot, ItemStack item, long price) {
+        price = Math.max(1, price * 7 / 10); // 30% off
         ItemStack shown = item.clone();
         var meta = shown.getItemMeta();
         meta.lore(List.of(Component.text("Price: $" + price, NamedTextColor.GREEN)));

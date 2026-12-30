@@ -26,6 +26,7 @@ public class BrawlPlugin extends JavaPlugin {
     Relics relics;
     AghanimEvent event;
     Book book;
+    Extras extras;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -47,6 +48,10 @@ public class BrawlPlugin extends JavaPlugin {
         getCommand("relic").setExecutor(relics);
         getCommand("randomize").setExecutor(event);
         for (var listener : List.of(shrines, epics, curses)) getServer().getPluginManager().registerEvents(listener, this);
+        extras = new Extras(this);
+        getServer().getPluginManager().registerEvents(extras, this);
+        getCommand("shopowner").setExecutor(extras);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(extras::tick), 20L, 10L);
         book = new Book(this);
         getServer().getPluginManager().registerEvents(book, this);
         for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
@@ -70,7 +75,7 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -93,14 +98,15 @@ public class BrawlPlugin extends JavaPlugin {
         long now = System.currentTimeMillis();
         long[] cd = ready.computeIfAbsent(p.getUniqueId(), k -> new long[Element.values().length * 3]);
         int index = e.ordinal() * 3 + slot;
-        if (cd[index] > now) { msg(p, "Ready in " + ((cd[index] - now) / 1000 + 1) + "s", NamedTextColor.RED); return; }
+        boolean charged = e == Element.VOLT && slot == 0;
+        if (cd[index] - now > (charged ? e.cooldowns[0] * 1000L : 0)) { msg(p, "Ready in " + ((cd[index] - now) / 1000 + 1) + "s", NamedTextColor.RED); return; }
         int cost = e == Element.ARCANE ? new int[]{12, 6, 40}[slot] : 0;
         int have = elixir.getOrDefault(p.getUniqueId(), 60);
         if (have < cost) { msg(p, "Not enough Elixir (" + have + "/" + cost + ")", NamedTextColor.RED); return; }
         if (!powers.cast(p, e, slot)) { msg(p, "No target", NamedTextColor.GRAY); return; }
         if (cost > 0) elixir.put(p.getUniqueId(), have - cost);
         long length = (long) (e.cooldowns[slot] * 1000L * progress.cooldownFactor(p));
-        cd[index] = now + length;
+        cd[index] = charged ? Math.max(cd[index], now) + length : now + length;
         duration.put(p.getUniqueId() + ":" + index, length);
         powers.fx(p, e, slot == 2);
         msg(p, e.actives[slot].split("\\|")[0] + "!", e.color);

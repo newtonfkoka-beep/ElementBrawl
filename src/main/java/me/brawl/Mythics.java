@@ -25,7 +25,7 @@ import org.bukkit.util.Vector;
 /** Aghanims: mythic items that add one very strong ability per element. */
 public class Mythics implements Listener, CommandExecutor {
     private static final String[] NAMES = {"Meteor Shower", "Tidal Wave", "Wild Overgrowth", "Thunderstorm", "Netherite Body",
-            "Heavy Bash", "Solar Sanctuary", "Eternal Night", "Silence", "Dragon's Breath"};
+            "Heavy Bash", "Solar Sanctuary", "Soul Bound", "Silence", "Dragon's Breath"};
     private static final int[] COOLDOWN = {45, 30, 35, 50, 0, 20, 75, 80, 40, 30};
     private static final Material[] CORE = {Material.MAGMA_BLOCK, Material.HEART_OF_THE_SEA, Material.MOSS_BLOCK, Material.LIGHTNING_ROD,
             Material.OBSIDIAN, Material.BREEZE_ROD, Material.GLOWSTONE, Material.ECHO_SHARD, Material.ENCHANTING_TABLE, Material.DRAGON_BREATH};
@@ -34,11 +34,11 @@ public class Mythics implements Listener, CommandExecutor {
         "After a 10s charge, shots rain on enemies and 6 slow meteors hit for 4.5 hearts each.",
         "Ride a wave for 5s. Its water lasts 18s and drowns, slows and reveals enemies.",
         "Roots enemies within 12 blocks, then damages and poisons them while healing allies.",
-        "A storm where you aim: 8 strikes of 1.5 hearts with a short stun, at most 6 per target.",
-        "Your worn armour becomes netherite with Protection IV. It reverts when you die.",
+        "A storm that follows you: 8 strikes of 1.5 hearts with a short stun, at most 6 per target.",
+        "Your worn armour becomes netherite with Protection III, Unbreaking III, Mending and emerald Silence trims. It reverts when you die.",
         "A sword hit while falling adds 55% of a mace's smash damage, every 20s.",
         "An 8s zone that heals and protects allies and burns enemies.",
-        "For 8s enemies are in darkness while you are invisible, fast and strong.",
+        "For 8s enemies are blind while your team sees. The next player you hit leaves their body as a ghost for 3s.",
         "Enemies within 12 blocks can't use abilities and get Weakness and Slowness for 20s.",
         "Breathe a cone of damage and wither for 6s."};
 
@@ -88,6 +88,27 @@ public class Mythics implements Listener, CommandExecutor {
         return Math.max(0, ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis());
     }
     int barTotal(Element e) { return COOLDOWN[e.ordinal()] * 1000; }
+
+    void root(LivingEntity t, long millis) {
+        rooted.merge(t.getUniqueId(), System.currentTimeMillis() + millis, Math::max);
+        t.setVelocity(new Vector());
+        if (t instanceof Mob mob && mob.hasAI()) {
+            mob.setAI(false);
+            Bukkit.getScheduler().runTaskLater(plugin, () -> mob.setAI(true), millis / 50);
+        }
+    }
+
+    /** Red circle showing the edge of the danger zone, redrawn for the whole duration. */
+    private void danger(Player p, java.util.function.Supplier<Location> centre, double radius, int seconds) {
+        every(p, 5, seconds * 4, i -> {
+            Location c = centre.get();
+            for (int d = 0; d < 360; d += 5) {
+                double a = Math.toRadians(d);
+                c.getWorld().spawnParticle(Particle.DUST, c.clone().add(radius * Math.cos(a), 0.3, radius * Math.sin(a)), 1, 0, 0, 0, 0,
+                        new Particle.DustOptions(Color.RED, 1.6f));
+            }
+        });
+    }
 
     boolean stunned(Player p) { return active(stunned, p); }
     void silenceSelf(Player p, long millis) { silenced.merge(p.getUniqueId(), System.currentTimeMillis() + millis, Math::max); }
@@ -166,7 +187,7 @@ public class Mythics implements Listener, CommandExecutor {
     /** Centred where the caster stood. 10s charge, then shots from above and 6 slow meteors. */
     private void meteors(Player p, Element e) {
         Location c = p.getLocation().clone();
-        every(p, 5, 40, i -> ring(c, 15, e.particle));
+        danger(p, () -> c, 15, 20);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             every(p, 20, 3, i -> {
                 for (LivingEntity t : inside(p, c, 15)) {
@@ -255,6 +276,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     private void overgrowth(Player p, Element e) {
         Location c = p.getLocation().clone();
+        danger(p, () -> c, 12, 6);
         for (LivingEntity t : inside(p, c, 12)) rooted.put(t.getUniqueId(), System.currentTimeMillis() + 3000);
         every(p, 20, 6, i -> {
             ring(c, 12, e.particle);
@@ -266,11 +288,10 @@ public class Mythics implements Listener, CommandExecutor {
 
     /** 8 strikes, each hitting everyone in the storm, at most 6 per target. */
     private void storm(Player p, Element e) {
-        var sight = p.rayTraceBlocks(25);
-        Location c = sight == null ? p.getLocation().clone() : sight.getHitPosition().toLocation(p.getWorld());
+        danger(p, p::getLocation, 8, 10);
         Map<UUID, Integer> struck = new HashMap<>();
         every(p, 25, 8, i -> {
-            ring(c, 8, e.particle);
+            Location c = p.getLocation();
             c.getWorld().spawnParticle(Particle.CLOUD, c.clone().add(0, 8, 0), 200, 5, 0.5, 5, 0);
             for (LivingEntity t : inside(p, c, 8)) {
                 if (struck.merge(t.getUniqueId(), 1, Integer::sum) > 6) continue;
@@ -292,6 +313,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     private void sanctuary(Player p, Element e) {
         Location c = p.getLocation().clone();
+        danger(p, () -> c, 10, 8);
         every(p, 20, 8, i -> {
             ring(c, 10, e.particle);
             c.getWorld().spawnParticle(e.particle, c, 100, 5, 2, 5, 0.02);
@@ -306,22 +328,22 @@ public class Mythics implements Listener, CommandExecutor {
 
     private void night(Player p, Element e) {
         Location c = p.getLocation().clone();
-        Powers.effect(p, PotionEffectType.INVISIBILITY, 8, 1);
-        Powers.effect(p, PotionEffectType.SPEED, 8, 2);
-        Powers.effect(p, PotionEffectType.STRENGTH, 8, 1);
+        danger(p, () -> c, 14, 8);
+        plugin.extras.bind(p);
         every(p, 20, 8, i -> {
-            ring(c, 14, e.particle);
+            for (Player o : c.getWorld().getPlayers())
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 196) Powers.effect(o, PotionEffectType.NIGHT_VISION, 13, 1);
             for (LivingEntity t : inside(p, c, 14)) {
+                Powers.effect(t, PotionEffectType.BLINDNESS, 2, 1);
                 Powers.effect(t, PotionEffectType.DARKNESS, 3, 1);
                 Powers.effect(t, PotionEffectType.GLOWING, 2, 1);
-                damage(p, t, 0.5);
             }
         });
     }
 
     private void silence(Player p, Element e) {
         Location c = p.getLocation().clone();
-        ring(c, 12, e.particle);
+        danger(p, () -> c, 12, 2);
         for (LivingEntity t : inside(p, c, 12)) {
             silenced.put(t.getUniqueId(), System.currentTimeMillis() + 20_000);
             Powers.effect(t, PotionEffectType.WEAKNESS, 20, 1);
@@ -331,6 +353,7 @@ public class Mythics implements Listener, CommandExecutor {
     }
 
     private void breath(Player p, Element e) {
+        danger(p, p::getLocation, 12, 6);
         every(p, 10, 12, i -> {
             if (p.isDead()) return;
             Location eye = p.getEyeLocation();
@@ -407,7 +430,12 @@ public class Mythics implements Listener, CommandExecutor {
         if (!List.of("HELMET", "CHESTPLATE", "LEGGINGS", "BOOTS").contains(part)) return s;
         ItemStack out = new ItemStack(Material.valueOf("NETHERITE_" + part));
         var meta = out.getItemMeta();
-        meta.addEnchant(Enchantment.PROTECTION, 4, true);
+        meta.addEnchant(Enchantment.PROTECTION, 3, true);
+        meta.addEnchant(Enchantment.UNBREAKING, 3, true);
+        meta.addEnchant(Enchantment.MENDING, 1, true);
+        if (meta instanceof org.bukkit.inventory.meta.ArmorMeta armour)
+            armour.setTrim(new org.bukkit.inventory.meta.trim.ArmorTrim(
+                    org.bukkit.inventory.meta.trim.TrimMaterial.EMERALD, org.bukkit.inventory.meta.trim.TrimPattern.SILENCE));
         meta.getPersistentDataContainer().set(original, PersistentDataType.BYTE_ARRAY, s.serializeAsBytes());
         out.setItemMeta(meta);
         return out;

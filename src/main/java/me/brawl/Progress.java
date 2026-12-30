@@ -16,15 +16,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 /** Spawn selection, reroll items, recipes, kills, skill tree and cooldown bars. */
 public class Progress implements Listener {
-    private record Node(int slot, String name, String info, int cost, int needs, Material icon) {}
-    private static final Node[] NODES = {
-        new Node(10, "Power 2", "Unlocks your second active.", 2, -1, Material.IRON_SWORD),
-        new Node(12, "Ultimate", "Unlocks your third active.", 4, 0, Material.NETHER_STAR),
-        new Node(14, "Swift I", "10% shorter cooldowns.", 2, -1, Material.SUGAR),
-        new Node(23, "Swift II", "Another 10% shorter.", 3, 2, Material.CLOCK),
-        new Node(16, "Might I", "+10% ability damage.", 2, -1, Material.BLAZE_POWDER),
-        new Node(25, "Might II", "Another +10% damage.", 3, 4, Material.BLAZE_ROD)
-    };
+    private static final String[] LEVELS = {"Passives", "Power 1", "Power 2", "Power 3"};
     private static class Tree implements InventoryHolder {
         Inventory inv;
         public Inventory getInventory() { return inv; }
@@ -53,14 +45,14 @@ public class Progress implements Listener {
 
         ShapedRecipe tome = new ShapedRecipe(new NamespacedKey(plugin, "tome"), custom("tome"));
         tome.shape("GLG", "LBL", "GLG");
-        tome.setIngredient('G', Material.GOLD_INGOT);
-        tome.setIngredient('L', Material.LAPIS_LAZULI);
+        tome.setIngredient('G', Material.GOLD_BLOCK);
+        tome.setIngredient('L', Material.DIAMOND);
         tome.setIngredient('B', Material.BOOK);
         Bukkit.addRecipe(tome);
     }
 
-    int points(Player p) { return get(p, points); }
-    void maxOut(Player p) { set(p, nodes, (1 << NODES.length) - 1); }
+    int points(Player p) { return Math.min(MAX_POINTS, get(p, points)); }
+    void maxOut(Player p) { set(p, points, MAX_POINTS); }
 
     void toggleHud(Player p) {
         var key = new NamespacedKey(plugin, "text_hud");
@@ -75,6 +67,13 @@ public class Progress implements Listener {
     }
 
     /** Icon, ten slices of bar art filled as the cooldown recovers, then the seconds left. */
+    private Component elixirBar(int amount) {
+        StringBuilder glyphs = new StringBuilder();
+        for (int i = 0; i < 10; i++) glyphs.append((char) (i < amount / 6 ? 0xE300 + 33 * 16 + i : 0xE800)).append('\uF801');
+        return Component.text(glyphs.toString(), NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
+                .append(Component.text(" " + amount + "/60 ", NamedTextColor.LIGHT_PURPLE).font(net.kyori.adventure.key.Key.key("minecraft", "default")));
+    }
+
     private Component artBar(long number, long left, long total, boolean open) {
         int n = (int) number;
         int filled = !open ? 0 : (int) (10 * (1 - Math.min(1.0, (double) left / Math.max(1, total))));
@@ -84,8 +83,8 @@ public class Progress implements Listener {
         return Component.text(glyphs.toString(), NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
                 .append(Component.text(time + "  ").font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
-    static final int MAX_POINTS = 20;
-    void addPoints(Player p, int amount) { set(p, points, Math.min(MAX_POINTS, get(p, points) + amount)); }
+    static final int MAX_POINTS = 4;
+    void addPoints(Player p, int amount) { set(p, points, Math.min(MAX_POINTS, points(p) + amount)); }
 
     ItemStack tome(int amount) {
         ItemStack stack = custom("tome");
@@ -112,44 +111,31 @@ public class Progress implements Listener {
     private void set(Player p, NamespacedKey k, int v) { p.getPersistentDataContainer().set(k, PersistentDataType.INTEGER, v); }
     private boolean has(Player p, int node) { return (get(p, nodes) & (1 << node)) != 0; }
 
-    boolean unlocked(Player p, int slot) { return slot == 0 || has(p, slot - 1); }
-    double cooldownFactor(Player p) { return 1 - (has(p, 2) ? 0.1 : 0) - (has(p, 3) ? 0.1 : 0); }
-    double damageFactor(Player p) { return 1 + (has(p, 4) ? 0.1 : 0) + (has(p, 5) ? 0.1 : 0); }
+    boolean unlocked(Player p, int slot) { return points(p) >= slot + 2; }
+    double cooldownFactor(Player p) { return 1; }
+    double damageFactor(Player p) { return 1; }
+
+    /** The player's element if their passives are unlocked, else null. */
+    Element passive(Player p) { return points(p) >= 1 ? plugin.element(p) : null; }
 
     void openTree(Player p) {
         Tree tree = new Tree();
-        tree.inv = Bukkit.createInventory(tree, 36, Component.text("Skill Tree - " + get(p, points) + " points, " + get(p, kills) + " kills"));
-        for (int i = 0; i < NODES.length; i++) {
-            Node n = NODES[i];
-            boolean owned = has(p, i);
-            ItemStack stack = new ItemStack(n.icon());
+        int level = points(p);
+        tree.inv = Bukkit.createInventory(tree, 27, Component.text("Skill Tree - level " + level + "/" + MAX_POINTS));
+        for (int i = 0; i < 4; i++) {
+            boolean owned = level > i;
+            ItemStack stack = new ItemStack(owned ? Material.LIME_DYE : Material.GRAY_DYE);
             var meta = stack.getItemMeta();
-            meta.displayName(Component.text(n.name(), owned ? NamedTextColor.GREEN : NamedTextColor.YELLOW));
-            String state = owned ? "Unlocked" : "Cost: " + n.cost() + " points" + (n.needs() < 0 ? "" : ", needs " + NODES[n.needs()].name());
-            meta.lore(List.of(Component.text(n.info(), NamedTextColor.GRAY), Component.text(state, NamedTextColor.WHITE)));
-            meta.setEnchantmentGlintOverride(owned);
+            meta.displayName(Text.plain("Level " + (i + 1) + ": " + LEVELS[i], owned ? NamedTextColor.GREEN : NamedTextColor.GRAY));
+            meta.lore(List.of(Text.plain(owned ? "Unlocked" : "Get more skill points", NamedTextColor.WHITE)));
             stack.setItemMeta(meta);
-            tree.inv.setItem(n.slot(), stack);
+            tree.inv.setItem(10 + i * 2, stack);
         }
         p.openInventory(tree.inv);
     }
 
     @EventHandler public void treeClick(InventoryClickEvent ev) {
-        if (!(ev.getView().getTopInventory().getHolder() instanceof Tree)) return;
-        ev.setCancelled(true);
-        Player p = (Player) ev.getWhoClicked();
-        for (int i = 0; i < NODES.length; i++) {
-            Node n = NODES[i];
-            if (n.slot() != ev.getRawSlot() || has(p, i)) continue;
-            if ((n.needs() >= 0 && !has(p, n.needs())) || get(p, points) < n.cost()) {
-                p.playSound(p.getLocation(), Sound.ENTITY_VILLAGER_NO, 1f, 1f);
-                return;
-            }
-            set(p, points, get(p, points) - n.cost());
-            set(p, nodes, get(p, nodes) | (1 << i));
-            p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_LEVELUP, 1f, 1f);
-            Bukkit.getScheduler().runTask(plugin, () -> openTree(p));
-        }
+        if (ev.getView().getTopInventory().getHolder() instanceof Tree) ev.setCancelled(true);
     }
 
     @EventHandler public void treeDrag(InventoryDragEvent ev) {
@@ -192,7 +178,7 @@ public class Progress implements Listener {
             Element next = choices.get(new Random().nextInt(choices.size()));
             plugin.choose(p, next);
             plugin.powers.fx(p, next, true);
-            p.showTitle(net.kyori.adventure.title.Title.title(Component.text(next.title, next.color), Component.text("Your new element")));
+            p.showTitle(net.kyori.adventure.title.Title.title(Component.text(next.title, next.color).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD), Component.text("Your new element", next.color)));
         }
         stack.setAmount(stack.getAmount() - 1);
         p.playSound(p.getLocation(), Sound.ITEM_TOTEM_USE, 0.5f, 1.4f);
@@ -246,14 +232,21 @@ public class Progress implements Listener {
             for (int s = 0; s < 2; s++) {
                 if (artHud(p)) {
                     long total = plugin.duration.getOrDefault(p.getUniqueId() + ":" + (e.ordinal() * 3 + s), 1L);
-                    line = line.append(artBar(e.ordinal() * 4 + s, left[s], total, unlocked(p, s)));
+                    long wait = left[s];
+                    if (e == Element.VOLT && s == 0) {
+                        int charges = 2 - (int) Math.ceil(wait / (double) (e.cooldowns[0] * 1000L));
+                        wait = wait == 0 ? 0 : (wait - 1) % (e.cooldowns[0] * 1000L) + 1;
+                        line = line.append(Component.text("x" + Math.max(0, charges) + " ", e.color));
+                    }
+                    line = line.append(artBar(e.ordinal() * 4 + s, wait, total, unlocked(p, s)));
                     continue;
                 }
                 String state = !unlocked(p, s) ? "LOCKED" : "|".repeat((int) (fill[s] * 15)) + (left[s] > 0 ? " " + (left[s] / 1000 + 1) + "s" : " READY");
                 line = line.append(Component.text((s + 1) + " " + e.actives[s].split("\\|")[0] + " " + state + "   ",
                         left[s] == 0 && unlocked(p, s) ? e.color : NamedTextColor.GRAY));
             }
-            if (e == Element.ARCANE) line = line.append(Component.text("Elixir " + plugin.elixir.getOrDefault(p.getUniqueId(), 60), e.color));
+            if (e == Element.ARCANE && !artHud(p)) line = line.append(Component.text("Elixir " + plugin.elixir.getOrDefault(p.getUniqueId(), 60), e.color));
+            if (e == Element.ARCANE && artHud(p)) line = line.append(elixirBar(plugin.elixir.getOrDefault(p.getUniqueId(), 60)));
             long[] weapon = plugin.relics.heldBar(p);
             if (artHud(p) && weapon != null) line = line.append(artBar(weapon[0], weapon[1], weapon[2], true));
             Notice n = notices.get(p.getUniqueId());

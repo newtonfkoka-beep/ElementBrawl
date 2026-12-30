@@ -1,0 +1,400 @@
+package me.brawl;
+
+import java.util.*;
+import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.format.NamedTextColor;
+import net.kyori.adventure.text.format.TextDecoration;
+import org.bukkit.*;
+import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
+import org.bukkit.command.*;
+import org.bukkit.damage.DamageSource;
+import org.bukkit.damage.DamageType;
+import org.bukkit.entity.*;
+import org.bukkit.event.*;
+import org.bukkit.event.entity.*;
+import org.bukkit.event.player.*;
+import org.bukkit.event.vehicle.VehicleDamageEvent;
+import org.bukkit.event.vehicle.VehicleEnterEvent;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.FireworkMeta;
+import org.bukkit.inventory.meta.SkullMeta;
+import org.bukkit.persistence.PersistentDataType;
+import org.bukkit.potion.PotionEffectType;
+import org.bukkit.scheduler.BukkitRunnable;
+import org.bukkit.util.Vector;
+
+/** Revised abilities, double jump, sculk passive, Soul Bound and the shop owner. */
+public class Extras implements Listener, CommandExecutor {
+    private static final class Soul {
+        final Player victim; final ArmorStand body; final GameMode mode;
+        double damage; Entity attacker;
+        Soul(Player victim, ArmorStand body) { this.victim = victim; this.body = body; this.mode = victim.getGameMode(); }
+    }
+
+    private final BrawlPlugin plugin;
+    private final NamespacedKey rocket, shop, soulKey, sculk, armorCut;
+    private final Map<UUID, Long> downdraft = new HashMap<>(), daggers = new HashMap<>(), dagger = new HashMap<>(), binding = new HashMap<>(), jump = new HashMap<>();
+    private final Map<UUID, Soul> souls = new HashMap<>();
+    private final Set<UUID> canJump = new HashSet<>();
+    private final Set<Entity> temporary = new HashSet<>();
+
+    Extras(BrawlPlugin plugin) {
+        this.plugin = plugin;
+        rocket = new NamespacedKey(plugin, "rocket");
+        shop = new NamespacedKey(plugin, "shopowner");
+        soulKey = new NamespacedKey(plugin, "soul_mode");
+        sculk = new NamespacedKey(plugin, "sculk_damage");
+        armorCut = new NamespacedKey(plugin, "cyclone_armor");
+    }
+
+    private static boolean on(Map<UUID, Long> map, Entity e) { return map.getOrDefault(e.getUniqueId(), 0L) > System.currentTimeMillis(); }
+
+    private void repeat(int period, int times, java.util.function.IntPredicate step, Runnable end) {
+        new BukkitRunnable() {
+            int i = 0;
+            @Override public void run() {
+                if (i >= times || !step.test(i++)) { cancel(); end.run(); }
+            }
+        }.runTaskTimer(plugin, 0L, period);
+    }
+
+    /** Pyro: wither plus a magic burn that ignores armour, water and fire resistance. */
+    void burn(Player p, LivingEntity t) {
+        Powers.effect(t, PotionEffectType.WITHER, 5, 1);
+        t.setFireTicks(100);
+        repeat(20, 5, i -> {
+            if (t.isDead() || !p.isOnline()) return false;
+            t.setVisualFire(true);
+            t.setNoDamageTicks(0);
+            plugin.powers.abilityDamage = true;
+            try {
+                t.damage(1, DamageSource.builder(DamageType.MAGIC).withCausingEntity(p).withDirectEntity(p).build());
+            } finally { plugin.powers.abilityDamage = false; }
+            return true;
+        }, () -> t.setVisualFire(false));
+    }
+
+    void rocket(Player p) {
+        Firework firework = p.getWorld().spawn(p.getEyeLocation(), Firework.class, f -> {
+            FireworkMeta meta = f.getFireworkMeta();
+            meta.addEffect(FireworkEffect.builder().withColor(Color.YELLOW).with(FireworkEffect.Type.BALL_LARGE).trail(true).build());
+            f.setFireworkMeta(meta);
+            f.setShotAtAngle(true);
+            f.setShooter(p);
+            f.getPersistentDataContainer().set(rocket, PersistentDataType.BYTE, (byte) 1);
+        });
+        firework.setVelocity(p.getEyeLocation().getDirection().multiply(1.6));
+        firework.setTicksToDetonate(20);
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1f, 1.6f);
+    }
+
+    @EventHandler public void explode(FireworkExplodeEvent ev) {
+        Firework f = ev.getEntity();
+        if (!f.getPersistentDataContainer().has(rocket, PersistentDataType.BYTE) || !(f.getShooter() instanceof Player p) || !p.isOnline()) return;
+        f.getWorld().playSound(f.getLocation(), Sound.ENTITY_LIGHTNING_BOLT_THUNDER, 1.5f, 1.3f);
+        for (LivingEntity t : plugin.powers.enemies(p, f.getLocation(), 2.5)) {
+            t.setNoDamageTicks(0);
+            plugin.powers.hit(p, t, 2);
+        }
+    }
+
+    /** Anemo power 2: the next melee hit flings the target up, then hurls it down. */
+    void ready(Player p) {
+        downdraft.put(p.getUniqueId(), System.currentTimeMillis() + 10_000);
+        p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation().add(0, 1, 0), 60, 0.5, 0.8, 0.5, 0.1);
+    }
+
+    private void fling(Player p, LivingEntity t) {
+        Bukkit.getScheduler().runTask(plugin, () -> t.setVelocity(new Vector(0, 1.7, 0)));
+        Bukkit.getScheduler().runTaskLater(plugin, () -> t.setVelocity(new Vector(0, -3, 0)), 16L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> {
+            if (t.isDead() || !p.isOnline()) return;
+            t.getWorld().spawnParticle(Particle.EXPLOSION, t.getLocation(), 4, 1, 0.2, 1);
+            t.getWorld().playSound(t.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1f, 1.2f);
+            plugin.powers.hit(p, t, 3);
+        }, 24L);
+    }
+
+    void cyclone(Player p) {
+        Location at = p.getLocation().add(p.getLocation().getDirection().setY(0).normalize().multiply(5));
+        Vector step = p.getLocation().getDirection().setY(0).normalize().multiply(0.25);
+        repeat(4, 30, i -> {
+            at.add(step);
+            for (int h = 0; h < 24; h++) {
+                double angle = i * 0.6 + h * 0.9, radius = 1.5 + h * 0.22;
+                at.getWorld().spawnParticle(Particle.CLOUD, at.clone().add(radius * Math.cos(angle), h * 0.4, radius * Math.sin(angle)), 3, 0.1, 0.1, 0.1, 0);
+            }
+            for (LivingEntity t : plugin.powers.enemies(p, at, 7)) {
+                Powers.effect(t, PotionEffectType.LEVITATION, 1, 3);
+                var armour = t.getAttribute(Attribute.ARMOR);
+                if (armour != null && armour.getModifier(armorCut) == null) {
+                    armour.addTransientModifier(new AttributeModifier(armorCut, -0.15, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
+                    Bukkit.getScheduler().runTaskLater(plugin, () -> armour.removeModifier(armorCut), 140L);
+                }
+                if (i % 5 == 0) plugin.powers.hit(p, t, 1);
+            }
+            return p.isOnline();
+        }, () -> {});
+    }
+
+    /** Etherio power 2: for 8s each left click fires a dagger beam. */
+    void daggers(Player p) {
+        daggers.put(p.getUniqueId(), System.currentTimeMillis() + 8000);
+        p.sendMessage(Component.text("Arcane daggers ready: left click to fire for 8s.", NamedTextColor.LIGHT_PURPLE));
+    }
+
+    private void throwDagger(Player p) {
+        if (!on(daggers, p) || on(dagger, p) || plugin.mythics.blocked(p)) return;
+        dagger.put(p.getUniqueId(), System.currentTimeMillis() + 400);
+        Location eye = p.getEyeLocation();
+        Vector dir = eye.getDirection();
+        ItemDisplay blade = p.getWorld().spawn(eye.clone().add(dir), ItemDisplay.class, d -> {
+            d.setItemStack(new ItemStack(Material.IRON_SWORD));
+            d.setBillboard(Display.Billboard.CENTER);
+            d.setPersistent(false);
+        });
+        temporary.add(blade);
+        Location at = eye.clone();
+        repeat(1, 12, i -> {
+            for (int s = 0; s < 4; s++) {
+                at.add(dir.clone().multiply(0.45));
+                at.getWorld().spawnParticle(Particle.WITCH, at, 2, 0, 0, 0, 0);
+                if (!at.getBlock().isPassable()) return false;
+                for (LivingEntity t : plugin.powers.enemies(p, at, 0.6)) {
+                    t.setNoDamageTicks(0);
+                    plugin.powers.hit(p, t, 1.5);
+                    return false;
+                }
+            }
+            blade.teleport(at);
+            return true;
+        }, () -> { blade.remove(); temporary.remove(blade); });
+        p.playSound(eye, Sound.ITEM_TRIDENT_THROW, 0.7f, 1.8f);
+    }
+
+    /** Erebo power 1: seat the target in a boat and drag it in for up to 3s. */
+    void snare(Player p, LivingEntity t) {
+        if (t.isInsideVehicle()) t.leaveVehicle();
+        Entity boat = t.getWorld().spawnEntity(t.getLocation(), EntityType.OAK_BOAT);
+        boat.setGravity(false);
+        boat.setPersistent(false);
+        temporary.add(boat);
+        boat.addPassenger(t);
+        repeat(2, 30, i -> {
+            if (t.isDead() || !p.isOnline() || !p.getWorld().equals(boat.getWorld())) return false;
+            Vector to = p.getLocation().toVector().subtract(boat.getLocation().toVector());
+            if (to.length() > 2) {
+                Location next = boat.getLocation().add(to.normalize().multiply(0.6));
+                if (next.getBlock().isPassable()) boat.teleport(next, io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS);
+            }
+            boat.getWorld().spawnParticle(Particle.SCULK_SOUL, boat.getLocation(), 4, 0.3, 0.2, 0.3, 0);
+            return true;
+        }, () -> { temporary.remove(boat); boat.remove(); });
+    }
+
+    @EventHandler public void dismount(EntityDismountEvent ev) {
+        if (temporary.contains(ev.getDismounted()) && ev.getDismounted().isValid()) ev.setCancelled(true);
+    }
+    @EventHandler public void boatHit(VehicleDamageEvent ev) { if (temporary.contains(ev.getVehicle())) ev.setCancelled(true); }
+
+    /** Dendro power 2: a display-only tree, so the victim can still be hit. */
+    void seed(Player p, Location at) {
+        for (LivingEntity t : plugin.powers.enemies(p, at, 5)) {
+            plugin.mythics.root(t, 4000);
+            Powers.effect(t, PotionEffectType.POISON, 4, 2);
+            Powers.effect(t, PotionEffectType.WEAKNESS, 4, 1);
+            Location base = t.getLocation();
+            base.setYaw(0);
+            base.setPitch(0);
+            List<Entity> tree = new ArrayList<>();
+            for (double[] part : new double[][]{{-0.75, 0, -0.2}, {0.35, 0, -0.2}, {-0.2, 0, -0.75}, {-0.2, 0, 0.35}, {-0.5, 2, -0.5}}) {
+                boolean crown = part[1] > 0;
+                tree.add(base.getWorld().spawn(base.clone().add(part[0], part[1], part[2]), BlockDisplay.class, d -> {
+                    d.setBlock((crown ? Material.OAK_LEAVES : Material.OAK_LOG).createBlockData());
+                    var shape = d.getTransformation();
+                    if (!crown) shape.getScale().set(0.4f, 2f, 0.4f);
+                    d.setTransformation(shape);
+                    d.setPersistent(false);
+                }));
+            }
+            temporary.addAll(tree);
+            Bukkit.getScheduler().runTaskLater(plugin, () -> tree.forEach(x -> { x.remove(); temporary.remove(x); }), 80L);
+        }
+    }
+
+    // ---- Soul Bound ----
+
+    void bind(Player p) { binding.put(p.getUniqueId(), System.currentTimeMillis() + 15_000); }
+
+    private void release(UUID id) {
+        Soul soul = souls.remove(id);
+        if (soul == null) return;
+        Player v = soul.victim;
+        v.setGameMode(soul.mode);
+        v.getPersistentDataContainer().remove(soulKey);
+        v.teleport(soul.body.getLocation());
+        soul.body.remove();
+        if (soul.damage > 0 && !v.isDead()) {
+            v.setNoDamageTicks(0);
+            v.damage(soul.damage, soul.attacker != null && soul.attacker.isValid() ? soul.attacker : null);
+        }
+    }
+
+    private void separate(Player v) {
+        ArmorStand body = v.getWorld().spawn(v.getLocation(), ArmorStand.class, a -> {
+            ItemStack head = new ItemStack(Material.PLAYER_HEAD);
+            SkullMeta meta = (SkullMeta) head.getItemMeta();
+            meta.setOwningPlayer(v);
+            head.setItemMeta(meta);
+            a.getEquipment().setHelmet(head);
+            a.getEquipment().setChestplate(new ItemStack(Material.LEATHER_CHESTPLATE));
+            a.getEquipment().setLeggings(new ItemStack(Material.LEATHER_LEGGINGS));
+            a.getEquipment().setBoots(new ItemStack(Material.LEATHER_BOOTS));
+            a.setArms(true);
+            a.setBasePlate(false);
+            a.setGravity(false);
+            a.setPersistent(false);
+            a.customName(Component.text(v.getName() + "'s body", NamedTextColor.DARK_AQUA));
+            a.setCustomNameVisible(true);
+        });
+        Soul soul = new Soul(v, body);
+        souls.put(v.getUniqueId(), soul);
+        v.getPersistentDataContainer().set(soulKey, PersistentDataType.STRING, soul.mode.name());
+        v.setGameMode(GameMode.SPECTATOR);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> { if (souls.get(v.getUniqueId()) == soul) release(v.getUniqueId()); }, 60L);
+    }
+
+    @EventHandler public void ghostMove(PlayerMoveEvent ev) {
+        Soul soul = souls.get(ev.getPlayer().getUniqueId());
+        if (soul == null || !ev.getTo().getWorld().equals(soul.body.getWorld())) return;
+        Location to = ev.getTo();
+        if (to.getY() < soul.body.getLocation().getY() - 0.2 || !to.getBlock().isPassable() || !to.clone().add(0, 1.6, 0).getBlock().isPassable()
+                || to.distanceSquared(soul.body.getLocation()) > 100) ev.setCancelled(true);
+    }
+
+    @EventHandler public void ghostTeleport(PlayerTeleportEvent ev) {
+        if (souls.containsKey(ev.getPlayer().getUniqueId()) && ev.getCause() == PlayerTeleportEvent.TeleportCause.SPECTATE) ev.setCancelled(true);
+    }
+
+    @EventHandler public void quit(PlayerQuitEvent ev) {
+        release(ev.getPlayer().getUniqueId());
+        if (canJump.remove(ev.getPlayer().getUniqueId())) ev.getPlayer().setAllowFlight(false);
+    }
+
+    /** Restores the game mode if the server stopped while a soul was out. */
+    @EventHandler public void join(PlayerJoinEvent ev) {
+        String mode = ev.getPlayer().getPersistentDataContainer().get(soulKey, PersistentDataType.STRING);
+        if (mode == null) return;
+        ev.getPlayer().setGameMode(GameMode.valueOf(mode));
+        ev.getPlayer().getPersistentDataContainer().remove(soulKey);
+    }
+
+    // ---- hits, clicks, shop ----
+
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void hit(EntityDamageByEntityEvent ev) {
+        if (ev.getDamager() instanceof Firework f && f.getPersistentDataContainer().has(rocket, PersistentDataType.BYTE)) {
+            ev.setCancelled(true);
+            return;
+        }
+        for (Soul soul : souls.values()) {
+            if (!soul.body.equals(ev.getEntity())) continue;
+            ev.setCancelled(true);
+            if (ev.getDamager().equals(soul.victim)) return;
+            soul.damage += ev.getDamage();
+            soul.attacker = ev.getDamager();
+            soul.body.getWorld().spawnParticle(Particle.CRIT, soul.body.getLocation().add(0, 1, 0), 20, 0.3, 0.5, 0.3, 0.1);
+            soul.body.getWorld().playSound(soul.body.getLocation(), Sound.ENTITY_PLAYER_HURT, 1f, 1f);
+            return;
+        }
+        if (plugin.powers.abilityDamage || ev.getCause() != EntityDamageEvent.DamageCause.ENTITY_ATTACK
+                || !(ev.getDamager() instanceof Player p) || !(ev.getEntity() instanceof LivingEntity t)) return;
+        throwDagger(p);
+        if (on(downdraft, p)) {
+            downdraft.remove(p.getUniqueId());
+            fling(p, t);
+        }
+        if (t instanceof Player v && on(binding, p) && !souls.containsKey(v.getUniqueId()) && Powers.enemy(p, v)) {
+            binding.remove(p.getUniqueId());
+            Bukkit.getScheduler().runTask(plugin, () -> { if (v.isOnline() && !v.isDead()) separate(v); });
+        }
+    }
+
+    @EventHandler public void leftClick(PlayerInteractEvent ev) { if (ev.getAction().isLeftClick()) throwDagger(ev.getPlayer()); }
+
+    private boolean isShop(Entity e) { return e.getPersistentDataContainer().has(shop, PersistentDataType.BYTE); }
+
+    @EventHandler public void openShop(PlayerInteractEntityEvent ev) {
+        if (!isShop(ev.getRightClicked())) return;
+        ev.setCancelled(true);
+        plugin.economy.open(ev.getPlayer(), "main");
+    }
+    @EventHandler public void shopDamage(EntityDamageEvent ev) { if (isShop(ev.getEntity())) ev.setCancelled(true); }
+    @EventHandler public void shopRide(VehicleEnterEvent ev) { if (isShop(ev.getEntered())) ev.setCancelled(true); }
+    @EventHandler public void shopChange(EntityTransformEvent ev) { if (isShop(ev.getEntity())) ev.setCancelled(true); }
+
+    @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (!(sender instanceof Player p) || !p.isOp() || args.length != 1) return false;
+        if (args[0].equalsIgnoreCase("remove")) {
+            p.getNearbyEntities(5, 5, 5).stream().filter(this::isShop).forEach(Entity::remove);
+            return true;
+        }
+        if (!args[0].equalsIgnoreCase("spawn")) return false;
+        p.getWorld().spawn(p.getLocation(), Villager.class, v -> {
+            v.getPersistentDataContainer().set(shop, PersistentDataType.BYTE, (byte) 1);
+            v.customName(Component.text("Shop Owner", NamedTextColor.GOLD).decorate(TextDecoration.BOLD));
+            v.setCustomNameVisible(true);
+            v.setGlowing(true);
+            v.setAI(false);
+            v.setGravity(false);
+            v.setInvulnerable(true);
+            v.setCollidable(false);
+            v.setSilent(true);
+            v.setRemoveWhenFarAway(false);
+            v.setPersistent(true);
+        });
+        return true;
+    }
+
+    /** Twice a second: double jump and the sculk passive. */
+    void tick(Player p) {
+        Element e = plugin.progress.passive(p);
+        boolean survival = p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE;
+        if (e == Element.GALE && survival) {
+            if (!on(jump, p) && !p.getAllowFlight()) { p.setAllowFlight(true); canJump.add(p.getUniqueId()); }
+        } else if (canJump.remove(p.getUniqueId()) && survival) {
+            p.setAllowFlight(false);
+        }
+        boolean near = false;
+        if (e == Element.UMBRA) {
+            var at = p.getLocation().getBlock();
+            for (int x = -4; x <= 4 && !near; x++)
+                for (int y = -2; y <= 2 && !near; y++)
+                    for (int z = -4; z <= 4 && !near; z++)
+                        near = at.getRelative(x, y, z).getType().name().startsWith("SCULK");
+        }
+        var damage = p.getAttribute(Attribute.ATTACK_DAMAGE);
+        if (damage == null) return;
+        if (near) {
+            Powers.effect(p, PotionEffectType.HASTE, 2, 2);
+            if (damage.getModifier(sculk) == null)
+                damage.addTransientModifier(new AttributeModifier(sculk, 1, AttributeModifier.Operation.ADD_NUMBER));
+        } else damage.removeModifier(sculk);
+    }
+
+    @EventHandler public void doubleJump(PlayerToggleFlightEvent ev) {
+        Player p = ev.getPlayer();
+        if (!ev.isFlying() || !canJump.remove(p.getUniqueId())) return;
+        ev.setCancelled(true);
+        p.setAllowFlight(false);
+        jump.put(p.getUniqueId(), System.currentTimeMillis() + 10_000);
+        p.setVelocity(p.getLocation().getDirection().multiply(0.6).setY(0.9));
+        p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 30, 0.4, 0.1, 0.4, 0.05);
+        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 1f, 1f);
+    }
+
+    void shutdown() {
+        new ArrayList<>(souls.keySet()).forEach(this::release);
+        temporary.forEach(Entity::remove);
+    }
+}
