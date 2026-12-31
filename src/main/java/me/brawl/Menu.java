@@ -22,7 +22,7 @@ public class Menu implements InventoryHolder {
     private Menu(Element e) {
         shown = e;
         inv = Bukkit.createInventory(this, 54, Component.text("Choose your element: " + e.title));
-        inv.setItem(4, item(e.icon, e.name(), e.title, e, List.of("Weak to: " + (e.weakTo() == null ? "nothing" : e.weakTo().title))));
+        inv.setItem(4, item(e.icon, e.name(), e.title, e, List.of("Weakness: " + e.weakness())));
         for (int i = 0; i < 2; i++)
             inv.setItem(11 + i * 9, described(Material.PAPER, e.name() + "_p" + (i + 1), "Passive: ", e.passives[i], e, null));
         for (int i = 0; i < 3; i++)

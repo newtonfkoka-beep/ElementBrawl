@@ -86,10 +86,6 @@ public class Listeners implements Listener {
             }
             case DAWN -> { if (hits % 5 == 0) Powers.heal(p, 1); }
             case UMBRA -> { if (t instanceof Player) Powers.effect(t, PotionEffectType.GLOWING, 5, 1); }
-            case WYRM -> {
-                if (p.getHealth() < 10) ev.setDamage(ev.getDamage() * 1.2);
-                if (same) ev.setDamage(ev.getDamage() * 1.15);
-            }
             default -> {}
         }
     }

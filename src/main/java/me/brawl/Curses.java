@@ -33,7 +33,7 @@ public class Curses implements Listener {
         p.sendMessage(Component.text("You have died too often. Your element is weakened for 10 minutes.", NamedTextColor.DARK_RED));
     }
 
-    private int waterProtection(Player p) {
+    int waterProtection(Player p) {
         int total = 0;
         for (ItemStack s : p.getInventory().getArmorContents())
             if (s != null && s.hasItemMeta())
@@ -52,7 +52,6 @@ public class Curses implements Listener {
         DamageCause c = ev.getCause();
         boolean fire = c == DamageCause.FIRE || c == DamageCause.FIRE_TICK || c == DamageCause.LAVA;
         boolean blast = c == DamageCause.ENTITY_EXPLOSION || c == DamageCause.BLOCK_EXPLOSION;
-        if ((e == Element.TIDE || e == Element.THORN) && fire) ev.setDamage(ev.getDamage() * 1.5);
         if (e == Element.STONE && blast) ev.setDamage(ev.getDamage() * 1.5);
     }
 
@@ -62,14 +61,7 @@ public class Curses implements Listener {
         if (e == null || p.isDead() || !active(p)) return;
         long time = p.getWorld().getTime();
         switch (e) {
-            case EMBER -> {
-                if (p.isInWater() && waterProtection(p) == 0) {
-                    p.setSwimming(false);
-                    p.setVelocity(p.getVelocity().setY(-0.4));
-                    p.damage(2);
-                }
-            }
-            case VOLT -> { if (p.isInWater()) p.damage(2); }
+            case TIDE, THORN, VOLT -> Powers.effect(p, PotionEffectType.SLOWNESS, 2, 1);
             case GALE -> Powers.effect(p, PotionEffectType.SLOWNESS, 2, 1);
             case DAWN -> { if (time > 13000) Powers.effect(p, PotionEffectType.WEAKNESS, 2, 1); }
             case UMBRA -> { if (time < 12000) Powers.effect(p, PotionEffectType.WEAKNESS, 2, 1); }

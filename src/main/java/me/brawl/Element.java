@@ -19,7 +19,7 @@ public enum Element {
         new int[]{9, 15, 24}),
     VOLT("Electro", Material.NETHER_STAR, NamedTextColor.YELLOW, Particle.ELECTRIC_SPARK,
         new String[]{"Ghost Current|While you have Speed you are invisible (armour still shows).", "Charge|Every 3rd melee hit cuts your cooldowns by 2s."},
-        new String[]{"Spark Rocket|Yellow thunder rocket, 2 hearts. 2 charges.", "Overdrive|Burst forward and gain Speed II for 4s.", "Triple Strike|Three quick dashes, 2 hearts per dash on contact."},
+        new String[]{"Spark Rocket|Yellow thunder rocket, 2 hearts. 2 charges.", "Overdrive|Burst forward and gain Speed II for 4s.", "Triple Strike|Three dashes: 2 hearts, lightning and 1s stun on contact."},
         new int[]{6, 12, 16}),
     GALE("Anemo", Material.FEATHER, NamedTextColor.WHITE, Particle.CLOUD,
         new String[]{"Featherfall|No fall damage.", "Double Jump|Jump twice, every 10s. No wall-crash damage."},
@@ -39,11 +39,11 @@ public enum Element {
         new int[]{12, 14, 25}),
     ARCANE("Etherio", Material.ENCHANTED_BOOK, NamedTextColor.LIGHT_PURPLE, Particle.WITCH,
         new String[]{"Elixir|Powers cost Elixir (max 60). +1/s, +2/s while sneaking.", "Potion Master|Potions you drink last 1.5x longer."},
-        new String[]{"Meteor|12 Elixir. Explosion at your aim point; knocks you back.", "Arcane Daggers|6 Elixir. Left click to fire 1.5-heart beams for 8s.", "Mimic|40 Elixir. Cast the ultimate of the player you aim at."},
-        new int[]{12, 15, 35}),
-    WYRM("Draco", Material.DRAGON_BREATH, NamedTextColor.DARK_PURPLE, Particle.PORTAL,
-        new String[]{"Rage|Below 5 hearts you deal +20% melee damage.", "Outrage|Repeated hits on one target deal up to +15% more."},
-        new String[]{"Dragon Leap|Leap forward; 2 hearts to enemies where you aim to go.", "Exile|Launch the aimed enemy far away and blind them.", "Rampage|Fly for 8s with Strength I and Resistance I."},
+        new String[]{"Meteor|12 Elixir, no cooldown. Explosion at your aim; launches you back.", "Arcane Daggers|Toggle. Each left click costs 6 Elixir: 1.5 hearts.", "Mimic|40 Elixir. Copy the power 3 of the player you aim at."},
+        new int[]{0, 0, 0}),
+    WYRM("Vampirio", Material.REDSTONE, NamedTextColor.DARK_RED, Particle.DAMAGE_INDICATOR,
+        new String[]{"Lifesteal|Every 5th hit steals half a heart.", "Night Blood|Takes 1.5x fire damage, glows in sunlight, 9 hearts."},
+        new String[]{"Bloodborne|Next hit: target drops to 8 hearts, you rise to 11.", "Bonedry|Ring: Weakness and Wither for 10s.", "Amplify|Lose a heart for Strength II and 1.5x attack speed."},
         new int[]{8, 14, 24});
 
     public final String title; public final Material icon; public final NamedTextColor color; public final Particle particle;
@@ -54,12 +54,17 @@ public enum Element {
         this.passives = passives; this.actives = actives; this.cooldowns = cooldowns;
     }
 
-    public Element weakTo() {
+    public String weakness() {
         return switch (this) {
-            case EMBER -> TIDE; case TIDE -> THORN; case THORN -> EMBER;
-            case VOLT -> STONE; case STONE -> GALE; case GALE -> VOLT;
-            case DAWN -> UMBRA; case UMBRA -> DAWN;
-            case WYRM -> ARCANE; case ARCANE -> null;
+            case EMBER -> "Hydrophobic: water hurts you";
+            case TIDE, THORN -> "Takes 1.5x fire damage";
+            case VOLT -> "Hydrophobic (but immune to fire)";
+            case GALE -> "-1 damage on hits that aren't critical";
+            case STONE -> "Permanent Slowness I";
+            case UMBRA -> "Glows in sunlight";
+            case ARCANE -> "Only 9 hearts";
+            case WYRM -> "1.5x fire, glows in sun, 9 hearts";
+            default -> "None";
         };
     }
 }

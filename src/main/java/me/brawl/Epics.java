@@ -26,7 +26,7 @@ public class Epics implements Listener, CommandExecutor {
     private static final String[][] DETAIL = {
         {"Right-click or /item 1.", "Instantly resets your power and Aghanim cooldowns.", "Cooldown: 10 minutes."},
         {"Right-click or /item 2.", "Plants a lotus that heals you and teammates within 5 blocks for 10 seconds.", "Cooldown: 90s."},
-        {"Right-click or /item 3.", "For 15s: double attack speed and Protection II iron helmet armour, but your abilities are silenced.", "Cooldown: 90s."},
+        {"Wear it (right-click or /item 3).", "For 15s: double attack speed, but your abilities are silenced.", "Then it becomes a normal iron helmet."},
         {"Right-click or /item 4.", "Throw it and teleport where it lands. Gives Speed I and 20% attack speed for 5s. Fails if a player hit you in the last 5s.", "Cooldown: 60s."},
         {"Arrows ignore creep armour and cut a player's armour by 20% for 5s.", "Cannot have Multishot."},
         {"Put in an anvil with armour.", "Less drowning and Hydro damage. Stacks to level IV.", "Lets cursed Pyro players swim."}};
@@ -35,7 +35,7 @@ public class Epics implements Listener, CommandExecutor {
     private final NamespacedKey epic, arrow, dagger, madness, dash, shred;
     final NamespacedKey water;
     private final Map<String, Long> ready = new HashMap<>();
-    private final Map<UUID, Long> tagged = new HashMap<>(), mad = new HashMap<>();
+    private final Map<UUID, Long> tagged = new HashMap<>();
 
     Epics(BrawlPlugin plugin) {
         this.plugin = plugin;
@@ -63,12 +63,13 @@ public class Epics implements Listener, CommandExecutor {
     }
 
     ItemStack item(int i) {
-        ItemStack stack = new ItemStack(i == 4 ? Material.CROSSBOW : Material.PAPER);
+        ItemStack stack = new ItemStack(i == 4 ? Material.CROSSBOW : i == 2 ? Material.IRON_HELMET : Material.PAPER);
         var meta = stack.getItemMeta();
         meta.displayName(Component.text(NAMES[i], NamedTextColor.LIGHT_PURPLE));
         meta.lore(Text.wrap(DETAIL[i]));
         meta.setMaxStackSize(1);
-        if (i != 4) meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
+        if (i == 2) meta.addEnchant(Enchantment.PROTECTION, 2, true);
+        if (i != 4 && i != 2) meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
         meta.getPersistentDataContainer().set(epic, PersistentDataType.STRING, IDS[i]);
         stack.setItemMeta(meta);
         return stack;
@@ -92,6 +93,7 @@ public class Epics implements Listener, CommandExecutor {
             plugin.msg(p, "You don't have " + NAMES[i], NamedTextColor.RED);
             return;
         }
+        if (i == 2) { equip(p); return; }
         String key = p.getUniqueId() + IDS[i];
         long now = System.currentTimeMillis(), left = ready.getOrDefault(key, 0L) - now;
         if (left > 0) { plugin.msg(p, NAMES[i] + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
@@ -108,8 +110,7 @@ public class Epics implements Listener, CommandExecutor {
                 p.playSound(p.getLocation(), Sound.BLOCK_BEACON_POWER_SELECT, 1f, 1.5f);
             }
             case 1 -> lotus(p);
-            case 2 -> helmet(p);
-            default -> {
+                        default -> {
                 Snowball ball = p.launchProjectile(Snowball.class, p.getLocation().getDirection().multiply(2));
                 ball.setItem(item(3));
                 ball.getPersistentDataContainer().set(dagger, PersistentDataType.BYTE, (byte) 1);
@@ -132,32 +133,58 @@ public class Epics implements Listener, CommandExecutor {
         Bukkit.getScheduler().runTaskLater(plugin, flower::remove, 200L);
     }
 
-    private void helmet(Player p) {
-        var current = p.getInventory().getHelmet();
-        double worn = current == null ? 0 : switch (current.getType().name().split("_")[0]) {
-            case "LEATHER" -> 1; case "CHAINMAIL", "IRON", "GOLDEN", "COPPER", "TURTLE" -> 2; case "DIAMOND", "NETHERITE" -> 3; default -> 0;
-        };
-        modify(p, Attribute.ARMOR, madness, 2 - worn, AttributeModifier.Operation.ADD_NUMBER, 300L);
-        modify(p, Attribute.ATTACK_SPEED, madness, 1.0, AttributeModifier.Operation.MULTIPLY_SCALAR_1, 300L);
-        mad.put(p.getUniqueId(), System.currentTimeMillis() + 15_000);
-        plugin.mythics.silenceSelf(p, 15_000);
-        for (Player o : Bukkit.getOnlinePlayers())
-            if (!o.equals(p)) o.sendEquipmentChange(p, EquipmentSlot.HEAD, new ItemStack(Material.IRON_HELMET));
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_RAVAGER_ROAR, 1f, 1.4f);
-        for (int i = 0; i < 30; i++) Bukkit.getScheduler().runTaskLater(plugin,
-                () -> p.getWorld().spawnParticle(Particle.ANGRY_VILLAGER, p.getLocation().add(0, 2, 0), 3, 0.3, 0.2, 0.3, 0), i * 10L);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            if (!p.isOnline()) return;
-            ItemStack real = p.getInventory().getHelmet();
-            for (Player o : Bukkit.getOnlinePlayers())
-                if (!o.equals(p)) o.sendEquipmentChange(p, EquipmentSlot.HEAD, real == null ? new ItemStack(Material.AIR) : real);
-        }, 300L);
+    private void equip(Player p) {
+        var inv = p.getInventory();
+        for (int i = 0; i < 36; i++) {
+            if (!"madness".equals(id(inv.getItem(i)))) continue;
+            ItemStack old = inv.getHelmet();
+            inv.setHelmet(inv.getItem(i));
+            inv.setItem(i, old);
+            return;
+        }
+    }
+
+    /** Starts the 15s when first worn, then turns the helmet into a plain iron helmet. */
+    void madnessTick(Player p) {
+        NamespacedKey until = new NamespacedKey(plugin, "mad_until");
+        long now = System.currentTimeMillis();
+        var inv = p.getInventory();
+        ItemStack head = inv.getHelmet();
+        boolean wearing = false;
+        if ("madness".equals(id(head))) {
+            var meta = head.getItemMeta();
+            Long end = meta.getPersistentDataContainer().get(until, PersistentDataType.LONG);
+            if (end == null) {
+                end = now + 15_000;
+                meta.getPersistentDataContainer().set(until, PersistentDataType.LONG, end);
+                head.setItemMeta(meta);
+                inv.setHelmet(head);
+                p.getWorld().playSound(p.getLocation(), Sound.ENTITY_RAVAGER_ROAR, 1f, 1.4f);
+            }
+            wearing = end > now;
+        }
+        var speed = p.getAttribute(Attribute.ATTACK_SPEED);
+        if (speed != null) {
+            if (!wearing) speed.removeModifier(madness);
+            else if (speed.getModifier(madness) == null)
+                speed.addTransientModifier(new AttributeModifier(madness, 1.0, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
+        }
+        if (wearing) {
+            plugin.mythics.silenceSelf(p, 500);
+            p.getWorld().spawnParticle(Particle.ANGRY_VILLAGER, p.getLocation().add(0, 2.2, 0), 1, 0.2, 0.1, 0.2, 0);
+        }
+        for (int i = 0; i < inv.getSize(); i++) {
+            ItemStack s = inv.getItem(i);
+            if (!"madness".equals(id(s))) continue;
+            Long end = s.getItemMeta().getPersistentDataContainer().get(until, PersistentDataType.LONG);
+            if (end != null && end <= now) inv.setItem(i, new ItemStack(Material.IRON_HELMET));
+        }
     }
 
     @EventHandler public void rightClick(PlayerInteractEvent ev) {
         if (!ev.getAction().isRightClick()) return;
         String id = id(ev.getItem());
-        if (id == null || id.equals("piercing") || Relics.usingBlock(ev)) return;
+        if (id == null || id.equals("piercing") || id.equals("madness") || Relics.usingBlock(ev)) return;
         ev.setCancelled(true);
         int i = Arrays.asList(IDS).indexOf(id);
         if (i >= 0 && i < 4) use(ev.getPlayer(), i);
@@ -189,8 +216,6 @@ public class Epics implements Listener, CommandExecutor {
         Entity source = ev.getDamager() instanceof Projectile shot && shot.getShooter() instanceof Entity e ? e : ev.getDamager();
         if (ev.getEntity() instanceof Player victim) {
             if (source instanceof Player attacker && !attacker.equals(victim)) tagged.put(victim.getUniqueId(), System.currentTimeMillis());
-            // protection II on the madness helmet is roughly 8% less damage
-            if (mad.getOrDefault(victim.getUniqueId(), 0L) > System.currentTimeMillis()) ev.setDamage(ev.getDamage() * 0.92);
         }
         if (!ev.getDamager().getPersistentDataContainer().has(arrow, PersistentDataType.BYTE)) return;
         if (ev.getEntity() instanceof Player victim)

@@ -25,7 +25,7 @@ import org.bukkit.util.Vector;
 /** Aghanims: mythic items that add one very strong ability per element. */
 public class Mythics implements Listener, CommandExecutor {
     private static final String[] NAMES = {"Meteor Shower", "Tidal Wave", "Wild Overgrowth", "Thunderstorm", "Netherite Body",
-            "Heavy Bash", "Solar Sanctuary", "Soul Bound", "Silence", "Dragon's Breath"};
+            "Heavy Bash", "Solar Sanctuary", "Soul Bound", "Silence", "Critical"};
     private static final int[] COOLDOWN = {45, 30, 35, 50, 0, 20, 75, 80, 40, 30};
     private static final Material[] CORE = {Material.MAGMA_BLOCK, Material.HEART_OF_THE_SEA, Material.MOSS_BLOCK, Material.LIGHTNING_ROD,
             Material.OBSIDIAN, Material.BREEZE_ROD, Material.GLOWSTONE, Material.ECHO_SHARD, Material.ENCHANTING_TABLE, Material.DRAGON_BREATH};
@@ -40,8 +40,9 @@ public class Mythics implements Listener, CommandExecutor {
         "An 8s zone that heals and protects allies and burns enemies.",
         "For 8s enemies are blind while your team sees. The next player you hit leaves their body as a ghost for 3s.",
         "Enemies within 12 blocks can't use abilities and get Weakness and Slowness for 20s.",
-        "Breathe a cone of damage and wither for 6s."};
+        "17% chance for a melee hit to deal 300% damage."};
 
+    private final Set<UUID> boosted = new HashSet<>();
     private final BrawlPlugin plugin;
     private final NamespacedKey aghanim, original;
     private final Map<String, Long> ready = new HashMap<>();
@@ -60,10 +61,14 @@ public class Mythics implements Listener, CommandExecutor {
         var meta = stack.getItemMeta();
         meta.displayName(Component.text(e.title + " Aghanim", e.color));
         int i = e.ordinal();
-        boolean passive = passive(e);
+        
         List<Component> lore = new ArrayList<>();
         lore.add(Text.plain(NAMES[i], NamedTextColor.GOLD));
-        lore.addAll(Text.wrap(DETAIL[i], passive ? "Passive: keep it in your inventory." : "Right-click or /power 4. Cooldown: " + COOLDOWN[i] + "s.",
+        lore.addAll(Text.wrap(DETAIL[i], "Your ultimate unlocks at level 5. This Aghanim upgrades it.",
+                i == Element.STONE.ordinal() ? "Protection IV instead of III."
+                        : i == Element.GALE.ordinal() ? "Bash bonus 80% instead of 55%."
+                        : i == Element.WYRM.ordinal() ? "Crit chance 25% instead of 17%."
+                        : "+50% damage and duration, +35% range.",
                 "Only works for " + e.title + "."));
         meta.lore(lore);
         meta.setMaxStackSize(1);
@@ -80,14 +85,20 @@ public class Mythics implements Listener, CommandExecutor {
         return name == null ? null : Element.valueOf(name);
     }
 
-    private static boolean passive(Element e) { return e == Element.STONE || e == Element.GALE; }
+    private static boolean passive(Element e) { return e == Element.STONE || e == Element.GALE || e == Element.WYRM; }
 
     /** Milliseconds left on this player's Aghanim, or -1 if there is no bar to show. */
     long barLeft(Player p, Element e) {
-        if (e == Element.STONE || !owns(p, e)) return -1;
+        if (e == Element.STONE || e == Element.WYRM || !unlockedUltimate(p, e)) return -1;
         return Math.max(0, ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis());
     }
     int barTotal(Element e) { return COOLDOWN[e.ordinal()] * 1000; }
+
+    private boolean unlockedUltimate(Player p, Element e) { return plugin.element(p) == e && plugin.progress.points(p) >= 5; }
+    /** Range: +35% with the Aghanim. */
+    private double r(Player p, double v) { return boosted.contains(p.getUniqueId()) ? v * 1.35 : v; }
+    /** Duration and counts: +50% with the Aghanim. */
+    private int t(Player p, int v) { return boosted.contains(p.getUniqueId()) ? v * 3 / 2 : v; }
 
     void root(LivingEntity t, long millis) {
         rooted.merge(t.getUniqueId(), System.currentTimeMillis() + millis, Math::max);
@@ -99,8 +110,9 @@ public class Mythics implements Listener, CommandExecutor {
     }
 
     /** Red circle showing the edge of the danger zone, redrawn for the whole duration. */
-    private void danger(Player p, java.util.function.Supplier<Location> centre, double radius, int seconds) {
-        every(p, 5, seconds * 4, i -> {
+    private void danger(Player p, java.util.function.Supplier<Location> centre, double base, int seconds) {
+        double radius = r(p, base);
+        every(p, 5, t(p, seconds) * 4, i -> {
             Location c = centre.get();
             for (int d = 0; d < 360; d += 5) {
                 double a = Math.toRadians(d);
@@ -110,6 +122,7 @@ public class Mythics implements Listener, CommandExecutor {
         });
     }
 
+    boolean has(Player p, Element e) { return owns(p, e); }
     boolean stunned(Player p) { return active(stunned, p); }
     void silenceSelf(Player p, long millis) { silenced.merge(p.getUniqueId(), System.currentTimeMillis() + millis, Math::max); }
     void refresh(Player p) { for (Element e : Element.values()) if (e != Element.GALE) ready.remove(p.getUniqueId() + e.name()); }
@@ -127,21 +140,23 @@ public class Mythics implements Listener, CommandExecutor {
     boolean blocked(Player p) { return active(stunned, p) || active(silenced, p); }
 
     String status(Player p, Element e) {
-        if (!owns(p, e)) return "";
-        if (e == Element.STONE) return " | " + NAMES[e.ordinal()];
+        if (!unlockedUltimate(p, e)) return "";
+        if (e == Element.STONE || e == Element.WYRM) return " | " + NAMES[e.ordinal()];
         long left = ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis();
         return " | " + NAMES[e.ordinal()] + (left > 0 ? " " + (left / 1000 + 1) + "s" : " READY");
     }
 
     void cast(Player p) {
         Element e = plugin.element(p);
-        if (e == null || !owns(p, e)) { plugin.msg(p, "You need your element's Aghanim", NamedTextColor.RED); return; }
+        if (e == null || !unlockedUltimate(p, e)) { plugin.msg(p, "Your ultimate unlocks at skill level 5", NamedTextColor.RED); return; }
         if (blocked(p)) { plugin.msg(p, "You can't use abilities right now", NamedTextColor.RED); return; }
         if (passive(e) || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
         String key = p.getUniqueId() + e.name();
         long left = ready.getOrDefault(key, 0L) - System.currentTimeMillis();
         if (left > 0) { plugin.msg(p, "Aghanim ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
         ready.put(key, System.currentTimeMillis() + COOLDOWN[e.ordinal()] * 1000L);
+        if (owns(p, e)) boosted.add(p.getUniqueId());
+        else boosted.remove(p.getUniqueId());
         plugin.powers.fx(p, e, true);
         Bukkit.broadcast(Component.text(p.getName() + " used " + NAMES[e.ordinal()] + "!", e.color));
         switch (e) {
@@ -152,7 +167,6 @@ public class Mythics implements Listener, CommandExecutor {
             case DAWN -> sanctuary(p, e);
             case UMBRA -> night(p, e);
             case ARCANE -> silence(p, e);
-            case WYRM -> breath(p, e);
             default -> {}
         }
     }
@@ -167,14 +181,15 @@ public class Mythics implements Listener, CommandExecutor {
         }.runTaskTimer(plugin, 0L, period);
     }
 
-    private List<LivingEntity> inside(Player p, Location c, double radius) {
+    private List<LivingEntity> inside(Player p, Location c, double base) {
         if (!p.getWorld().equals(c.getWorld())) return List.of();
+        double radius = r(p, base);
         return plugin.powers.enemies(p, c, radius).stream().filter(t -> t.getLocation().distanceSquared(c) <= radius * radius).toList();
     }
 
     private void damage(Player p, LivingEntity t, double hearts) {
         t.setNoDamageTicks(0);
-        plugin.powers.hit(p, t, hearts);
+        plugin.powers.hit(p, t, boosted.contains(p.getUniqueId()) ? hearts * 1.5 : hearts);
     }
 
     private static void ring(Location c, double radius, Particle particle) {
@@ -189,15 +204,15 @@ public class Mythics implements Listener, CommandExecutor {
         Location c = p.getLocation().clone();
         danger(p, () -> c, 15, 20);
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
-            every(p, 20, 3, i -> {
+            every(p, 20, t(p, 3), i -> {
                 for (LivingEntity t : inside(p, c, 15)) {
                     for (double y = 1; y < 12; y += 0.5)
                         t.getWorld().spawnParticle(e.particle, t.getLocation().add(0, y, 0), 1, 0, 0, 0, 0);
                     damage(p, t, 1);
                 }
             });
-            every(p, 30, 6, i -> meteor(p, e, c.clone().add(ThreadLocalRandom.current().nextDouble(-10, 10), 0,
-                    ThreadLocalRandom.current().nextDouble(-10, 10))));
+            every(p, 30, t(p, 6), i -> meteor(p, e, c.clone().add(ThreadLocalRandom.current().nextDouble(-r(p, 10), r(p, 10)), 0,
+                    ThreadLocalRandom.current().nextDouble(-r(p, 10), r(p, 10)))));
         }, 200L);
     }
 
@@ -232,25 +247,26 @@ public class Mythics implements Listener, CommandExecutor {
 
     /** Ride for 5s; each water block lasts 18s. */
     private void wave(Player p, Element e) {
-        every(p, 2, 50, i -> {
+        every(p, 2, t(p, 50), i -> {
             if (p.isDead()) return;
             Vector dir = p.getLocation().getDirection().setY(0);
             if (dir.lengthSquared() < 0.01) return;
             dir.normalize();
             Vector side = new Vector(-dir.getZ(), 0, dir.getX());
-            for (int s = -1; s <= 1; s++) {
+            int width = boosted.contains(p.getUniqueId()) ? 2 : 1;
+            for (int s = -width; s <= width; s++) {
                 Block b = p.getLocation().subtract(dir).add(side.clone().multiply(s)).getBlock();
                 if (!b.getType().isAir()) continue;
                 water.put(b, p.getUniqueId());
                 b.setType(Material.WATER, false);
-                Bukkit.getScheduler().runTaskLater(plugin, () -> drain(b), 360L);
+                Bukkit.getScheduler().runTaskLater(plugin, () -> drain(b), t(p, 360));
             }
             p.setVelocity(dir.multiply(0.8).setY(0.12));
             p.setFallDistance(0);
             p.getWorld().spawnParticle(e.particle, p.getLocation(), 60, 1.5, 0.8, 1.5, 0.1);
         });
         Map<UUID, Integer> drowning = new HashMap<>();
-        every(p, 20, 23, i -> {
+        every(p, 20, t(p, 23), i -> {
             for (var entry : water.entrySet()) {
                 if (!entry.getValue().equals(p.getUniqueId())) continue;
                 for (Entity found : entry.getKey().getWorld().getNearbyEntities(entry.getKey().getLocation().add(0.5, 0.5, 0.5), 0.6, 0.8, 0.6))
@@ -277,12 +293,11 @@ public class Mythics implements Listener, CommandExecutor {
     private void overgrowth(Player p, Element e) {
         Location c = p.getLocation().clone();
         danger(p, () -> c, 12, 6);
-        for (LivingEntity t : inside(p, c, 12)) rooted.put(t.getUniqueId(), System.currentTimeMillis() + 3000);
-        every(p, 20, 6, i -> {
-            ring(c, 12, e.particle);
+        for (LivingEntity t : inside(p, c, 12)) rooted.put(t.getUniqueId(), System.currentTimeMillis() + t(p, 3000));
+        every(p, 20, t(p, 6), i -> {
             for (LivingEntity t : inside(p, c, 12)) { damage(p, t, 1); Powers.effect(t, PotionEffectType.POISON, 2, 1); }
             for (Player o : c.getWorld().getPlayers())
-                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 144) Powers.heal(o, 0.5);
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= r(p, 12) * r(p, 12)) Powers.heal(o, 0.5);
         });
     }
 
@@ -290,11 +305,11 @@ public class Mythics implements Listener, CommandExecutor {
     private void storm(Player p, Element e) {
         danger(p, p::getLocation, 8, 10);
         Map<UUID, Integer> struck = new HashMap<>();
-        every(p, 25, 8, i -> {
+        every(p, 25, t(p, 8), i -> {
             Location c = p.getLocation();
             c.getWorld().spawnParticle(Particle.CLOUD, c.clone().add(0, 8, 0), 200, 5, 0.5, 5, 0);
             for (LivingEntity t : inside(p, c, 8)) {
-                if (struck.merge(t.getUniqueId(), 1, Integer::sum) > 6) continue;
+                if (struck.merge(t.getUniqueId(), 1, Integer::sum) > t(p, 6)) continue;
                 t.getWorld().strikeLightningEffect(t.getLocation());
                 damage(p, t, 1.5);
                 stun(t, 500);
@@ -314,11 +329,10 @@ public class Mythics implements Listener, CommandExecutor {
     private void sanctuary(Player p, Element e) {
         Location c = p.getLocation().clone();
         danger(p, () -> c, 10, 8);
-        every(p, 20, 8, i -> {
-            ring(c, 10, e.particle);
+        every(p, 20, t(p, 8), i -> {
             c.getWorld().spawnParticle(e.particle, c, 100, 5, 2, 5, 0.02);
             for (Player o : c.getWorld().getPlayers())
-                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 100) {
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= r(p, 10) * r(p, 10)) {
                     Powers.heal(o, 1);
                     Powers.effect(o, PotionEffectType.RESISTANCE, 2, 1);
                 }
@@ -329,10 +343,10 @@ public class Mythics implements Listener, CommandExecutor {
     private void night(Player p, Element e) {
         Location c = p.getLocation().clone();
         danger(p, () -> c, 14, 8);
-        plugin.extras.bind(p);
-        every(p, 20, 8, i -> {
+        plugin.extras.bind(p, boosted.contains(p.getUniqueId()));
+        every(p, 20, t(p, 8), i -> {
             for (Player o : c.getWorld().getPlayers())
-                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= 196) Powers.effect(o, PotionEffectType.NIGHT_VISION, 13, 1);
+                if (Powers.ally(p, o) && o.getLocation().distanceSquared(c) <= r(p, 14) * r(p, 14)) Powers.effect(o, PotionEffectType.NIGHT_VISION, 13, 1);
             for (LivingEntity t : inside(p, c, 14)) {
                 Powers.effect(t, PotionEffectType.BLINDNESS, 2, 1);
                 Powers.effect(t, PotionEffectType.DARKNESS, 3, 1);
@@ -345,29 +359,11 @@ public class Mythics implements Listener, CommandExecutor {
         Location c = p.getLocation().clone();
         danger(p, () -> c, 12, 2);
         for (LivingEntity t : inside(p, c, 12)) {
-            silenced.put(t.getUniqueId(), System.currentTimeMillis() + 20_000);
-            Powers.effect(t, PotionEffectType.WEAKNESS, 20, 1);
-            Powers.effect(t, PotionEffectType.SLOWNESS, 20, 1);
+            silenced.put(t.getUniqueId(), System.currentTimeMillis() + t(p, 20) * 1000L);
+            Powers.effect(t, PotionEffectType.WEAKNESS, t(p, 20), 1);
+            Powers.effect(t, PotionEffectType.SLOWNESS, t(p, 20), 1);
             if (t instanceof Player o) o.sendMessage("You have been silenced for 20 seconds.");
         }
-    }
-
-    private void breath(Player p, Element e) {
-        danger(p, p::getLocation, 12, 6);
-        every(p, 10, 12, i -> {
-            if (p.isDead()) return;
-            Location eye = p.getEyeLocation();
-            Vector look = eye.getDirection();
-            for (double d = 2; d < 12; d += 1)
-                p.getWorld().spawnParticle(e.particle, eye.clone().add(look.clone().multiply(d)), 15, d / 10, d / 10, d / 10, 0.05);
-            for (LivingEntity t : inside(p, p.getLocation(), 12)) {
-                Vector to = t.getEyeLocation().toVector().subtract(eye.toVector());
-                if (to.lengthSquared() > 0.01 && look.angle(to) < 0.5 && p.hasLineOfSight(t)) {
-                    damage(p, t, 1);
-                    Powers.effect(t, PotionEffectType.WITHER, 2, 1);
-                }
-            }
-        });
     }
 
     @EventHandler public void rightClick(PlayerInteractEvent ev) {
@@ -389,12 +385,12 @@ public class Mythics implements Listener, CommandExecutor {
         if (plugin.powers.abilityDamage || !(ev.getDamager() instanceof Player p)) return;
         if (active(stunned, p)) { ev.setCancelled(true); return; }
         double fall = p.getFallDistance();
-        if (fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !owns(p, Element.GALE)) return;
+        if (fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !unlockedUltimate(p, Element.GALE)) return;
         String key = p.getUniqueId() + Element.GALE.name();
         if (ready.getOrDefault(key, 0L) > System.currentTimeMillis()) return;
         ready.put(key, System.currentTimeMillis() + COOLDOWN[Element.GALE.ordinal()] * 1000L);
         double bonus = fall <= 3 ? 4 * fall : fall <= 8 ? 12 + 2 * (fall - 3) : 22 + (fall - 8);
-        ev.setDamage(ev.getDamage() + bonus * 0.55);
+        ev.setDamage(ev.getDamage() + bonus * (owns(p, Element.GALE) ? 0.8 : 0.55));
         p.setFallDistance(0);
         p.getWorld().playSound(p.getLocation(), Sound.ITEM_MACE_SMASH_GROUND_HEAVY, 1f, 1f);
         p.getWorld().spawnParticle(Particle.CLOUD, ev.getEntity().getLocation(), 60, 1, 0.3, 1, 0.1);
@@ -423,14 +419,14 @@ public class Mythics implements Listener, CommandExecutor {
         return s != null && s.hasItemMeta() && s.getItemMeta().getPersistentDataContainer().has(original, PersistentDataType.BYTE_ARRAY);
     }
 
-    private ItemStack upgrade(ItemStack s) {
+    private ItemStack upgrade(ItemStack s, int protection) {
         if (s == null || converted(s)) return s;
         String name = s.getType().name();
         String part = name.substring(name.lastIndexOf('_') + 1);
         if (!List.of("HELMET", "CHESTPLATE", "LEGGINGS", "BOOTS").contains(part)) return s;
         ItemStack out = new ItemStack(Material.valueOf("NETHERITE_" + part));
         var meta = out.getItemMeta();
-        meta.addEnchant(Enchantment.PROTECTION, 3, true);
+        meta.addEnchant(Enchantment.PROTECTION, protection, true);
         meta.addEnchant(Enchantment.UNBREAKING, 3, true);
         meta.addEnchant(Enchantment.MENDING, 1, true);
         if (meta instanceof org.bukkit.inventory.meta.ArmorMeta armour)
@@ -462,10 +458,14 @@ public class Mythics implements Listener, CommandExecutor {
     /** Called once a second. */
     void armorTick(Player p) {
         if (p.isDead()) return;
-        if (!owns(p, Element.STONE)) { restoreAll(p); return; }
+        if (!unlockedUltimate(p, Element.STONE)) { restoreAll(p); return; }
+        int protection = owns(p, Element.STONE) ? 4 : 3;
         PlayerInventory inv = p.getInventory();
         ItemStack[] worn = inv.getArmorContents();
-        for (int i = 0; i < worn.length; i++) worn[i] = upgrade(worn[i]);
+        for (int i = 0; i < worn.length; i++) {
+            if (converted(worn[i]) && worn[i].getEnchantmentLevel(Enchantment.PROTECTION) != protection) worn[i] = restore(worn[i]);
+            worn[i] = upgrade(worn[i], protection);
+        }
         inv.setArmorContents(worn);
         for (int i = 0; i < 36; i++)
             if (converted(inv.getItem(i))) inv.setItem(i, restore(inv.getItem(i)));

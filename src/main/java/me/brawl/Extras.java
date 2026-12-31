@@ -34,8 +34,9 @@ public class Extras implements Listener, CommandExecutor {
 
     private final BrawlPlugin plugin;
     private final NamespacedKey rocket, shop, soulKey, sculk, armorCut;
-    private final Map<UUID, Long> downdraft = new HashMap<>(), daggers = new HashMap<>(), dagger = new HashMap<>(), binding = new HashMap<>(), jump = new HashMap<>();
+    private final Map<UUID, Long> downdraft = new HashMap<>(), dagger = new HashMap<>(), binding = new HashMap<>(), jump = new HashMap<>();
     private final Map<UUID, Soul> souls = new HashMap<>();
+    private final Set<UUID> daggers = new HashSet<>(), boostedBind = new HashSet<>();
     private final Set<UUID> canJump = new HashSet<>();
     private final Set<Entity> temporary = new HashSet<>();
 
@@ -126,7 +127,8 @@ public class Extras implements Listener, CommandExecutor {
                 at.getWorld().spawnParticle(Particle.CLOUD, at.clone().add(radius * Math.cos(angle), h * 0.4, radius * Math.sin(angle)), 3, 0.1, 0.1, 0.1, 0);
             }
             for (LivingEntity t : plugin.powers.enemies(p, at, 7)) {
-                Powers.effect(t, PotionEffectType.LEVITATION, 1, 3);
+                t.setVelocity(t.getVelocity().setY(0.3));
+                t.setFallDistance(0);
                 var armour = t.getAttribute(Attribute.ARMOR);
                 if (armour != null && armour.getModifier(armorCut) == null) {
                     armour.addTransientModifier(new AttributeModifier(armorCut, -0.15, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
@@ -138,14 +140,18 @@ public class Extras implements Listener, CommandExecutor {
         }, () -> {});
     }
 
-    /** Etherio power 2: for 8s each left click fires a dagger beam. */
+    /** Etherio power 2: toggles a stance. Every left click costs 6 Elixir. */
     void daggers(Player p) {
-        daggers.put(p.getUniqueId(), System.currentTimeMillis() + 8000);
-        p.sendMessage(Component.text("Arcane daggers ready: left click to fire for 8s.", NamedTextColor.LIGHT_PURPLE));
+        boolean on = daggers.add(p.getUniqueId());
+        if (!on) daggers.remove(p.getUniqueId());
+        p.sendMessage(Component.text(on ? "Arcane daggers on: left click to fire (6 Elixir each)." : "Arcane daggers off.", NamedTextColor.LIGHT_PURPLE));
     }
 
     private void throwDagger(Player p) {
-        if (!on(daggers, p) || on(dagger, p) || plugin.mythics.blocked(p)) return;
+        if (!daggers.contains(p.getUniqueId()) || plugin.element(p) != Element.ARCANE || on(dagger, p) || plugin.mythics.blocked(p)) return;
+        int elixir = plugin.elixir.getOrDefault(p.getUniqueId(), 60);
+        if (elixir < 6) { plugin.msg(p, "Not enough Elixir", NamedTextColor.RED); return; }
+        plugin.elixir.put(p.getUniqueId(), elixir - 6);
         dagger.put(p.getUniqueId(), System.currentTimeMillis() + 400);
         Location eye = p.getEyeLocation();
         Vector dir = eye.getDirection();
@@ -225,7 +231,11 @@ public class Extras implements Listener, CommandExecutor {
 
     // ---- Soul Bound ----
 
-    void bind(Player p) { binding.put(p.getUniqueId(), System.currentTimeMillis() + 15_000); }
+    void bind(Player p, boolean boosted) {
+        binding.put(p.getUniqueId(), System.currentTimeMillis() + 15_000);
+        if (boosted) boostedBind.add(p.getUniqueId());
+        else boostedBind.remove(p.getUniqueId());
+    }
 
     private void release(UUID id) {
         Soul soul = souls.remove(id);
@@ -241,7 +251,7 @@ public class Extras implements Listener, CommandExecutor {
         }
     }
 
-    private void separate(Player v) {
+    private void separate(Player v, long ticks) {
         ArmorStand body = v.getWorld().spawn(v.getLocation(), ArmorStand.class, a -> {
             ItemStack head = new ItemStack(Material.PLAYER_HEAD);
             SkullMeta meta = (SkullMeta) head.getItemMeta();
@@ -262,7 +272,7 @@ public class Extras implements Listener, CommandExecutor {
         souls.put(v.getUniqueId(), soul);
         v.getPersistentDataContainer().set(soulKey, PersistentDataType.STRING, soul.mode.name());
         v.setGameMode(GameMode.SPECTATOR);
-        Bukkit.getScheduler().runTaskLater(plugin, () -> { if (souls.get(v.getUniqueId()) == soul) release(v.getUniqueId()); }, 60L);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> { if (souls.get(v.getUniqueId()) == soul) release(v.getUniqueId()); }, ticks);
     }
 
     @EventHandler public void ghostMove(PlayerMoveEvent ev) {
@@ -316,7 +326,7 @@ public class Extras implements Listener, CommandExecutor {
         }
         if (t instanceof Player v && on(binding, p) && !souls.containsKey(v.getUniqueId()) && Powers.enemy(p, v)) {
             binding.remove(p.getUniqueId());
-            Bukkit.getScheduler().runTask(plugin, () -> { if (v.isOnline() && !v.isDead()) separate(v); });
+            Bukkit.getScheduler().runTask(plugin, () -> { if (v.isOnline() && !v.isDead()) separate(v, boostedBind.contains(p.getUniqueId()) ? 90L : 60L); });
         }
     }
 
@@ -358,6 +368,20 @@ public class Extras implements Listener, CommandExecutor {
 
     /** Twice a second: double jump and the sculk passive. */
     void tick(Player p) {
+        Element own = plugin.element(p);
+        var health = p.getAttribute(Attribute.MAX_HEALTH);
+        NamespacedKey frail = new NamespacedKey(plugin, "frail");
+        if (health != null) {
+            if ((own == Element.ARCANE || own == Element.WYRM) && health.getModifier(frail) == null)
+                health.addTransientModifier(new AttributeModifier(frail, -2, AttributeModifier.Operation.ADD_NUMBER));
+            else if (own != Element.ARCANE && own != Element.WYRM) health.removeModifier(frail);
+        }
+        if ((own == Element.EMBER || own == Element.VOLT) && !p.isDead() && p.isInWater()
+                && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE)) {
+            // 1 heart a second; Water Protection lowers it by 15% a level
+            double cut = Math.min(0.6, 0.15 * plugin.curses.waterProtection(p));
+            p.damage(1 - cut);
+        }
         Element e = plugin.progress.passive(p);
         boolean survival = p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE;
         if (e == Element.GALE && survival) {

@@ -27,6 +27,7 @@ public class BrawlPlugin extends JavaPlugin {
     AghanimEvent event;
     Book book;
     Extras extras;
+    Traits traits;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -52,6 +53,10 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(extras, this);
         getCommand("shopowner").setExecutor(extras);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(extras::tick), 20L, 10L);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(epics::madnessTick), 20L, 5L);
+        traits = new Traits(this);
+        getServer().getPluginManager().registerEvents(traits, this);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(traits::tick), 20L, 10L);
         book = new Book(this);
         getServer().getPluginManager().registerEvents(book, this);
         for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
@@ -100,7 +105,7 @@ public class BrawlPlugin extends JavaPlugin {
         int index = e.ordinal() * 3 + slot;
         boolean charged = e == Element.VOLT && slot == 0;
         if (cd[index] - now > (charged ? e.cooldowns[0] * 1000L : 0)) { msg(p, "Ready in " + ((cd[index] - now) / 1000 + 1) + "s", NamedTextColor.RED); return; }
-        int cost = e == Element.ARCANE ? new int[]{12, 6, 40}[slot] : 0;
+        int cost = e == Element.ARCANE ? new int[]{12, 0, 40}[slot] : 0;
         int have = elixir.getOrDefault(p.getUniqueId(), 60);
         if (have < cost) { msg(p, "Not enough Elixir (" + have + "/" + cost + ")", NamedTextColor.RED); return; }
         if (!powers.cast(p, e, slot)) { msg(p, "No target", NamedTextColor.GRAY); return; }
@@ -119,8 +124,8 @@ public class BrawlPlugin extends JavaPlugin {
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
         if (!(sender instanceof Player p)) { sender.sendMessage("Players only."); return true; }
         if (cmd.getName().equals("power")) {
-            if (args.length != 1 || !args[0].matches("[1234]")) return false;
-            if (args[0].equals("4")) mythics.cast(p);
+            if (args.length != 1 || !args[0].matches("[12345]")) return false;
+            if (args[0].equals("4") || args[0].equals("5")) mythics.cast(p);
             else use(p, Integer.parseInt(args[0]) - 1);
             return true;
         }

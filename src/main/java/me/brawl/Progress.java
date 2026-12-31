@@ -16,7 +16,7 @@ import org.bukkit.persistence.PersistentDataType;
 
 /** Spawn selection, reroll items, recipes, kills, skill tree and cooldown bars. */
 public class Progress implements Listener {
-    private static final String[] LEVELS = {"Passives", "Power 1", "Power 2", "Power 3"};
+    private static final String[] LEVELS = {"Passives", "Power 1", "Power 2", "Power 3", "Ultimate"};
     private static class Tree implements InventoryHolder {
         Inventory inv;
         public Inventory getInventory() { return inv; }
@@ -83,7 +83,7 @@ public class Progress implements Listener {
         return Component.text(glyphs.toString(), NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
                 .append(Component.text(time + "  ").font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
-    static final int MAX_POINTS = 4;
+    static final int MAX_POINTS = 5;
     void addPoints(Player p, int amount) { set(p, points, Math.min(MAX_POINTS, points(p) + amount)); }
 
     ItemStack tome(int amount) {
@@ -122,14 +122,14 @@ public class Progress implements Listener {
         Tree tree = new Tree();
         int level = points(p);
         tree.inv = Bukkit.createInventory(tree, 27, Component.text("Skill Tree - level " + level + "/" + MAX_POINTS));
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 5; i++) {
             boolean owned = level > i;
             ItemStack stack = new ItemStack(owned ? Material.LIME_DYE : Material.GRAY_DYE);
             var meta = stack.getItemMeta();
             meta.displayName(Text.plain("Level " + (i + 1) + ": " + LEVELS[i], owned ? NamedTextColor.GREEN : NamedTextColor.GRAY));
             meta.lore(List.of(Text.plain(owned ? "Unlocked" : "Get more skill points", NamedTextColor.WHITE)));
             stack.setItemMeta(meta);
-            tree.inv.setItem(10 + i * 2, stack);
+            tree.inv.setItem(9 + i * 2, stack);
         }
         p.openInventory(tree.inv);
     }

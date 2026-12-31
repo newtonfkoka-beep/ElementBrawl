@@ -4,6 +4,7 @@ import java.util.*;
 import java.util.function.Consumer;
 import org.bukkit.*;
 import org.bukkit.attribute.Attribute;
+import org.bukkit.attribute.AttributeModifier;
 import org.bukkit.entity.*;
 import org.bukkit.potion.PotionEffect;
 import org.bukkit.potion.PotionEffectType;
@@ -27,8 +28,42 @@ public class Powers {
         if (kb != null) kb.setBaseValue(0);
     }
 
+    private static final Map<String, Long> boosts = new HashMap<>();
+
+    /** Level 1 is a normal potion effect. Higher levels become temporary attribute boosts. */
     static void effect(LivingEntity t, PotionEffectType type, int seconds, int level) {
-        t.addPotionEffect(new PotionEffect(type, seconds * 20, level - 1));
+        if (level >= 2) {
+            double n = level;
+            if (type.equals(PotionEffectType.SPEED)) boost(t, "speed", seconds, Attribute.MOVEMENT_SPEED, 0.2 * n, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+            else if (type.equals(PotionEffectType.SLOWNESS)) boost(t, "slow", seconds, Attribute.MOVEMENT_SPEED, -0.15 * n, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+            else if (type.equals(PotionEffectType.STRENGTH)) boost(t, "strength", seconds, Attribute.ATTACK_DAMAGE, 3 * n, AttributeModifier.Operation.ADD_NUMBER);
+            else if (type.equals(PotionEffectType.HASTE)) {
+                boost(t, "haste", seconds, Attribute.ATTACK_SPEED, 0.1 * n, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+                boost(t, "mining", seconds, Attribute.BLOCK_BREAK_SPEED, 0.2 * n, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+            } else if (type.equals(PotionEffectType.RESISTANCE)) {
+                boost(t, "armor", seconds, Attribute.ARMOR, 4 * n, AttributeModifier.Operation.ADD_NUMBER);
+                boost(t, "tough", seconds, Attribute.ARMOR_TOUGHNESS, 4 * n, AttributeModifier.Operation.ADD_NUMBER);
+            } else if (type.equals(PotionEffectType.ABSORPTION)) {
+                boost(t, "absorb", seconds, Attribute.MAX_ABSORPTION, 4 * n, AttributeModifier.Operation.ADD_NUMBER);
+                t.setAbsorptionAmount(4 * n);
+            } else t.addPotionEffect(new PotionEffect(type, seconds * 20, 0));
+            return;
+        }
+        t.addPotionEffect(new PotionEffect(type, seconds * 20, 0));
+    }
+
+    private static void boost(LivingEntity t, String name, int seconds, Attribute attribute, double amount, AttributeModifier.Operation op) {
+        var a = t.getAttribute(attribute);
+        if (a == null) return;
+        NamespacedKey key = new NamespacedKey("elementbrawl", "boost_" + name);
+        a.removeModifier(key);
+        a.addTransientModifier(new AttributeModifier(key, amount, op));
+        String id = t.getUniqueId() + name;
+        long until = System.currentTimeMillis() + seconds * 1000L;
+        boosts.put(id, until);
+        Bukkit.getScheduler().runTaskLater(org.bukkit.plugin.java.JavaPlugin.getPlugin(BrawlPlugin.class), () -> {
+            if (boosts.getOrDefault(id, 0L) == until) { a.removeModifier(key); boosts.remove(id); }
+        }, seconds * 20L);
     }
 
     static void heal(LivingEntity t, double hearts) {
@@ -60,10 +95,6 @@ public class Powers {
             t.getWorld().spawnParticle(mine.particle, mid, 30, 0.4, 0.6, 0.4, 0.1);
             t.getWorld().spawnParticle(accent(mine), mid, 12, 0.5, 0.6, 0.5, 0.1);
             t.getWorld().playSound(mid, Sound.ENTITY_PLAYER_ATTACK_CRIT, 0.7f, 1.2f);
-        }
-        if (t instanceof Player o) {
-            Element theirs = plugin.element(o);
-            if (theirs != null && theirs.weakTo() == mine) amount *= 1.1;
         }
         abilityDamage = true;
         try { t.damage(amount, p); } finally { abilityDamage = false; }
@@ -237,18 +268,15 @@ public class Powers {
             case ARCANE -> {
                 if (first) {
                     burst(p, e, aimPoint(p, 25), 3.5, 3, t -> {});
-                    p.setVelocity(p.getLocation().getDirection().multiply(-0.9).setY(0.4));
+                    Vector back = p.getLocation().getDirection().multiply(-2.0);
+                    back.setY(Math.max(0.6, back.getY()));
+                    Bukkit.getScheduler().runTask(plugin, () -> p.setVelocity(back));
+                    repeat(p, 40, i -> p.setFallDistance(0), () -> {});
                 } else plugin.extras.daggers(p);
             }
             case WYRM -> {
-                if (first) dash(p, e, 1.3, 2, t -> {});
-                else {
-                    LivingEntity t = aimed(p, 18);
-                    if (t == null) return false;
-                    hit(p, t, 1);
-                    t.setVelocity(p.getLocation().getDirection().setY(0).normalize().multiply(2.5).setY(0.8));
-                    effect(t, PotionEffectType.BLINDNESS, 3, 1);
-                }
+                if (first) plugin.traits.bloodborne(p);
+                else plugin.traits.bonedry(p);
             }
         }
         return true;
@@ -264,7 +292,12 @@ public class Powers {
                 burst(p, e, p.getLocation(), 7, 1, t -> effect(t, PotionEffectType.SLOWNESS, 4, 4));
             }
             case THORN -> burst(p, e, p.getLocation(), 10, 1, t -> { effect(t, PotionEffectType.POISON, 6, 2); effect(t, PotionEffectType.GLOWING, 6, 1); });
-            case VOLT -> repeat(p, 24, i -> { if (i % 8 == 0) dash(p, e, 1.6, 2, t -> {}); }, () -> {});
+            case VOLT -> repeat(p, 24, i -> {
+                if (i % 8 == 0) dash(p, e, 1.6, 2, t -> {
+                    t.getWorld().strikeLightningEffect(t.getLocation());
+                    plugin.mythics.stun(t, 1000);
+                });
+            }, () -> {});
             case GALE -> plugin.extras.cyclone(p);
             case STONE -> {
                 Location c = p.getLocation();
@@ -302,18 +335,7 @@ public class Powers {
                 if (other == null || other == Element.ARCANE) return false;
                 return ultimate(p, other);
             }
-            case WYRM -> {
-                effect(p, PotionEffectType.STRENGTH, 8, 1);
-                effect(p, PotionEffectType.RESISTANCE, 8, 1);
-                if (!p.getAllowFlight()) { flying.add(id); p.setAllowFlight(true); p.setFlying(true); }
-                p.getWorld().playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 1f, 1f);
-                Bukkit.getScheduler().runTaskLater(plugin, () -> {
-                    if (p.isOnline() && flying.remove(id)) {
-                        p.setFlying(false); p.setAllowFlight(false);
-                        effect(p, PotionEffectType.SLOW_FALLING, 6, 1);
-                    }
-                }, 160L);
-            }
+            case WYRM -> plugin.traits.amplify(p);
         }
         return true;
     }
