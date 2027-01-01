@@ -59,13 +59,40 @@ public class Economy implements Listener, CommandExecutor {
         Scoreboard board = boards.computeIfAbsent(p.getUniqueId(), k -> Bukkit.getScoreboardManager().getNewScoreboard());
         Objective o = board.getObjective("brawl");
         if (o == null) {
-            o = board.registerNewObjective("brawl", Criteria.DUMMY, Component.text("BRAWL", NamedTextColor.GOLD));
+            o = board.registerNewObjective("brawl", Criteria.DUMMY, Component.text("\u2726 ELEMENTAL SMP \u2726", NamedTextColor.AQUA, net.kyori.adventure.text.format.TextDecoration.BOLD));
             o.setDisplaySlot(DisplaySlot.SIDEBAR);
             o.numberFormat(NumberFormat.blank());
         }
-        line(o, "money", 3, Component.text("Money: $" + balance(p), NamedTextColor.GREEN));
-        line(o, "points", 2, Component.text("Skill points: " + plugin.progress.points(p), NamedTextColor.AQUA));
-        line(o, "bounty", 1, Component.text("Your bounty: $" + bounties.getLong(p.getUniqueId().toString()), NamedTextColor.RED));
+        var bold = net.kyori.adventure.text.format.TextDecoration.BOLD;
+        Element element = plugin.element(p);
+        Weapon weapon = plugin.weapons.weapon(p);
+        line(o, "element", 5, Component.text("Element: ", NamedTextColor.WHITE, bold)
+                .append(Component.text(element == null ? "-" : element.title, element == null ? NamedTextColor.GRAY : element.color)));
+        line(o, "weapon", 4, Component.text("Weapon: ", NamedTextColor.WHITE, bold)
+                .append(Component.text(weapon == null ? "-" : weapon.title, NamedTextColor.GOLD)));
+        line(o, "money", 3, Component.text("Money: ", NamedTextColor.WHITE, bold).append(Component.text("$" + balance(p), NamedTextColor.GREEN)));
+        line(o, "points", 2, Component.text("Skill level: ", NamedTextColor.WHITE, bold)
+                .append(Component.text(plugin.progress.points(p) + "/" + Progress.MAX_POINTS, NamedTextColor.AQUA)));
+        line(o, "bounty", 1, Component.text("Bounty: ", NamedTextColor.WHITE, bold)
+                .append(Component.text("$" + bounties.getLong(p.getUniqueId().toString()), NamedTextColor.RED)));
+
+        // tab header and this player's own tab name
+        p.sendPlayerListHeader(Component.text("Elemental SMP ", NamedTextColor.BLUE, bold)
+                .append(Component.text("REVAMPED", NamedTextColor.WHITE, bold)));
+        boolean holder = Arrays.stream(p.getInventory().getContents()).anyMatch(i -> plugin.mythics.elementOf(i) != null);
+        Component name = Component.text((holder ? "\u2726 " : "") + p.getName(), element == null ? NamedTextColor.WHITE : element.color, bold);
+        if (weapon != null) name = name.append(Component.text(" [" + weapon.title + "]", NamedTextColor.GOLD));
+        p.playerListName(name);
+
+        // name tags above heads: each viewer's board needs a team per player
+        for (Player other : Bukkit.getOnlinePlayers()) {
+            String id = "w" + other.getUniqueId().toString().substring(0, 15);
+            Team team = board.getTeam(id);
+            if (team == null) team = board.registerNewTeam(id);
+            Weapon theirs = plugin.weapons.weapon(other);
+            team.suffix(theirs == null ? Component.empty() : Component.text(" [" + theirs.title + "]", NamedTextColor.GOLD));
+            if (!team.hasEntry(other.getName())) team.addEntry(other.getName());
+        }
         if (p.getScoreboard() != board) p.setScoreboard(board);
     }
 

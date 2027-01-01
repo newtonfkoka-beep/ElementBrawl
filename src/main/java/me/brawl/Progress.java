@@ -51,7 +51,7 @@ public class Progress implements Listener {
         Bukkit.addRecipe(tome);
     }
 
-    int points(Player p) { return Math.min(MAX_POINTS, get(p, points)); }
+    int points(Player p) { return Math.min(MAX_POINTS, p.getPersistentDataContainer().getOrDefault(points, PersistentDataType.INTEGER, plugin.settings.get("g.start"))); }
     void maxOut(Player p) { set(p, points, MAX_POINTS); }
 
     void toggleHud(Player p) {
@@ -84,7 +84,7 @@ public class Progress implements Listener {
                 .append(Component.text(time + "  ").font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
     static final int MAX_POINTS = 5;
-    void addPoints(Player p, int amount) { set(p, points, Math.min(MAX_POINTS, points(p) + amount)); }
+    void addPoints(Player p, int amount) { set(p, points, Math.max(0, Math.min(MAX_POINTS, points(p) + amount))); }
 
     ItemStack tome(int amount) {
         ItemStack stack = custom("tome");
@@ -99,8 +99,8 @@ public class Progress implements Listener {
         boolean reroll = id.equals("reroll");
         ItemStack stack = new ItemStack(Material.PAPER);
         var meta = stack.getItemMeta();
-        meta.displayName(Component.text(reroll ? "Reroll Core" : "Skill Tome", reroll ? NamedTextColor.LIGHT_PURPLE : NamedTextColor.AQUA));
-        meta.lore(List.of(Component.text(reroll ? "Right-click: get a random new element" : "Right-click: +1 skill point", NamedTextColor.GRAY)));
+        meta.displayName(Component.text(reroll ? "Crystal of Elements" : "Skill Tome", reroll ? NamedTextColor.LIGHT_PURPLE : NamedTextColor.AQUA));
+        meta.lore(List.of(Component.text(reroll ? "Right-click: pick a new element and weapon" : "Right-click: +1 skill point", NamedTextColor.GRAY)));
         meta.setItemModel(new NamespacedKey("brawl", id));
         meta.getPersistentDataContainer().set(itemKey, PersistentDataType.STRING, id);
         stack.setItemMeta(meta);
@@ -146,6 +146,7 @@ public class Progress implements Listener {
         Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (p.isOnline() && !p.isDead() && plugin.element(p) == null
                     && !(p.getOpenInventory().getTopInventory().getHolder() instanceof Menu)) Menu.open(p, Element.EMBER);
+            else if (p.isOnline() && plugin.element(p) != null && plugin.weapons.weapon(p) == null) plugin.weapons.openChoice(p);
         }, delay);
     }
 
@@ -171,35 +172,87 @@ public class Progress implements Listener {
             addPoints(p, amount);
             p.sendMessage("+" + amount + " skill points. Spend them in /brawl skills");
         } else {
-            Element old = plugin.element(p);
-            if (old == null || plugin.powers.busy(p)) return;
-            List<Element> choices = new ArrayList<>(List.of(Element.values()));
-            choices.remove(old);
-            Element next = choices.get(new Random().nextInt(choices.size()));
-            plugin.choose(p, next);
-            plugin.powers.fx(p, next, true);
-            p.showTitle(net.kyori.adventure.title.Title.title(Component.text(next.title, next.color).decorate(net.kyori.adventure.text.format.TextDecoration.BOLD), Component.text("Your new element", next.color)));
+            if (plugin.powers.busy(p)) return;
+            plugin.choose(p, null);
+            plugin.weapons.clear(p);
+            Bukkit.getScheduler().runTask(plugin, () -> Menu.open(p, Element.EMBER));
         }
         stack.setAmount(stack.getAmount() - 1);
         p.playSound(p.getLocation(), Sound.ITEM_TOTEM_USE, 0.5f, 1.4f);
     }
 
-    /** +1 point per player kill, a Reroll Core every 3rd. Same victim counts once per 10 minutes. */
+    /**
+     * A death costs one level. A killer below level 5 receives it directly.
+     * After a natural death, or if the killer is maxed, a Skill Tome drops instead.
+     */
     @EventHandler public void kill(PlayerDeathEvent ev) {
         Player victim = ev.getEntity(), killer = victim.getKiller();
-        if (killer == null || killer.equals(victim)) return;
-        String pair = killer.getUniqueId() + ":" + victim.getUniqueId();
-        long now = System.currentTimeMillis();
-        if (now - recentKills.getOrDefault(pair, 0L) < 600_000L) return;
-        recentKills.put(pair, now);
-        addPoints(killer, 1);
-        set(killer, kills, get(killer, kills) + 1);
-        killer.sendMessage("Kill counted: +1 skill point.");
-        if (get(killer, kills) % 3 == 0) {
-            killer.getInventory().addItem(custom("reroll")).values()
-                    .forEach(left -> killer.getWorld().dropItemNaturally(killer.getLocation(), left));
-            killer.sendMessage("You earned a Reroll Core!");
+        boolean byPlayer = killer != null && !killer.equals(victim);
+        if (byPlayer) set(killer, kills, get(killer, kills) + 1);
+        if (points(victim) == 0) return;
+        addPoints(victim, -1);
+        if (byPlayer && points(killer) < MAX_POINTS) {
+            addPoints(killer, 1);
+            victim.sendMessage("You lost a skill level to " + killer.getName() + ".");
+            killer.sendMessage("You took a skill level.");
+            return;
         }
+        victim.sendMessage("You lost a skill level. Its Skill Tome dropped where you died.");
+        Location at = victim.getLocation();
+        if (at.getY() < at.getWorld().getMinHeight() + 1) at = at.getWorld().getSpawnLocation(); // void deaths
+        protect(at.getWorld().dropItem(at, tome(1)));
+    }
+
+    /** Dropping any item next to a tome pulls the tome into your inventory. */
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true) public void grabTome(PlayerDropItemEvent ev) {
+        if (isTome(ev.getItemDrop().getItemStack())) return; // let people throw tomes to each other
+        Player p = ev.getPlayer();
+        Bukkit.getScheduler().runTask(plugin, () -> {
+            if (!p.isOnline() || p.isDead()) return;
+            for (var near : p.getNearbyEntities(2.5, 2, 2.5))
+                if (near instanceof org.bukkit.entity.Item item && item.isValid() && isTome(item.getItemStack())) {
+                    if (force(p, item.getItemStack())) item.remove();
+                    return;
+                }
+        });
+    }
+
+    /** If the inventory is full, a hotbar stack is thrown out to make room. Aghanims and tomes stay. */
+    private boolean force(Player p, ItemStack tome) {
+        var inv = p.getInventory();
+        // move as a whole stack or not at all, so nothing is ever duplicated
+        int empty = inv.firstEmpty();
+        if (empty >= 0) { inv.setItem(empty, tome.clone()); return true; }
+        int held = inv.getHeldItemSlot();
+        for (int n = 0; n < 9; n++) {
+            int slot = (held + n) % 9;
+            ItemStack old = inv.getItem(slot);
+            if (old != null && (isTome(old) || plugin.mythics.elementOf(old) != null)) continue;
+            inv.setItem(slot, tome.clone());
+            if (old != null) p.getWorld().dropItemNaturally(p.getLocation(), old).setPickupDelay(60);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean isTome(ItemStack s) {
+        return s.hasItemMeta() && "tome".equals(s.getItemMeta().getPersistentDataContainer().get(itemKey, PersistentDataType.STRING));
+    }
+
+    private void protect(org.bukkit.entity.Item item) {
+        item.setUnlimitedLifetime(true);
+        item.setGlowing(true);
+        item.setInvulnerable(true);
+    }
+
+    @EventHandler public void tomeSpawn(org.bukkit.event.entity.ItemSpawnEvent ev) {
+        if (isTome(ev.getEntity().getItemStack())) protect(ev.getEntity());
+    }
+    @EventHandler public void tomeDespawn(org.bukkit.event.entity.ItemDespawnEvent ev) {
+        if (isTome(ev.getEntity().getItemStack())) ev.setCancelled(true);
+    }
+    @EventHandler public void tomeDamage(org.bukkit.event.entity.EntityDamageEvent ev) {
+        if (ev.getEntity() instanceof org.bukkit.entity.Item item && isTome(item.getItemStack())) ev.setCancelled(true);
     }
 
     @EventHandler public void quit(PlayerQuitEvent ev) { hide(ev.getPlayer()); }
@@ -249,6 +302,7 @@ public class Progress implements Listener {
             if (e == Element.ARCANE && artHud(p)) line = line.append(elixirBar(plugin.elixir.getOrDefault(p.getUniqueId(), 60)));
             long[] weapon = plugin.relics.heldBar(p);
             if (artHud(p) && weapon != null) line = line.append(artBar(weapon[0], weapon[1], weapon[2], true));
+            line = line.append(plugin.weapons.status(p));
             Notice n = notices.get(p.getUniqueId());
             p.sendActionBar(n != null && n.until() > now ? n.text() : line);
 

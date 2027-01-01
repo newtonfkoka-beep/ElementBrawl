@@ -114,6 +114,7 @@ public class Extras implements Listener, CommandExecutor {
             t.getWorld().spawnParticle(Particle.EXPLOSION, t.getLocation(), 4, 1, 0.2, 1);
             t.getWorld().playSound(t.getLocation(), Sound.ENTITY_GENERIC_EXPLODE, 1f, 1.2f);
             plugin.powers.hit(p, t, 3);
+            plugin.mythics.root(t, 1500);
         }, 24L);
     }
 
@@ -127,8 +128,7 @@ public class Extras implements Listener, CommandExecutor {
                 at.getWorld().spawnParticle(Particle.CLOUD, at.clone().add(radius * Math.cos(angle), h * 0.4, radius * Math.sin(angle)), 3, 0.1, 0.1, 0.1, 0);
             }
             for (LivingEntity t : plugin.powers.enemies(p, at, 7)) {
-                t.setVelocity(t.getVelocity().setY(0.3));
-                t.setFallDistance(0);
+                Powers.effect(t, PotionEffectType.LEVITATION, 1, 1);
                 var armour = t.getAttribute(Attribute.ARMOR);
                 if (armour != null && armour.getModifier(armorCut) == null) {
                     armour.addTransientModifier(new AttributeModifier(armorCut, -0.15, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
@@ -136,6 +136,7 @@ public class Extras implements Listener, CommandExecutor {
                 }
                 if (i % 5 == 0) plugin.powers.hit(p, t, 1);
             }
+            if (p.isOnline() && !p.isDead()) Powers.effect(p, PotionEffectType.LEVITATION, 1, 1);
             return p.isOnline();
         }, () -> {});
     }
@@ -182,21 +183,55 @@ public class Extras implements Listener, CommandExecutor {
     /** Erebo power 1: seat the target in a boat and drag it in for up to 3s. */
     void snare(Player p, LivingEntity t) {
         if (t.isInsideVehicle()) t.leaveVehicle();
-        Entity boat = t.getWorld().spawnEntity(t.getLocation(), EntityType.OAK_BOAT);
-        boat.setGravity(false);
-        boat.setPersistent(false);
+        ItemDisplay boat = t.getWorld().spawn(t.getLocation(), ItemDisplay.class, d -> {
+            d.setPersistent(false);
+            d.setTeleportDuration(2);
+        });
         temporary.add(boat);
         boat.addPassenger(t);
-        repeat(2, 30, i -> {
+        repeat(1, 60, i -> {
             if (t.isDead() || !p.isOnline() || !p.getWorld().equals(boat.getWorld())) return false;
             Vector to = p.getLocation().toVector().subtract(boat.getLocation().toVector());
             if (to.length() > 2) {
-                Location next = boat.getLocation().add(to.normalize().multiply(0.6));
+                Location next = boat.getLocation().add(to.normalize().multiply(0.35));
                 if (next.getBlock().isPassable()) boat.teleport(next, io.papermc.paper.entity.TeleportFlag.EntityState.RETAIN_PASSENGERS);
             }
-            boat.getWorld().spawnParticle(Particle.SCULK_SOUL, boat.getLocation(), 4, 0.3, 0.2, 0.3, 0);
+            if (i % 3 == 0) { // tether between caster and victim
+                Vector line = boat.getLocation().toVector().subtract(p.getLocation().toVector());
+                for (double d = 1; d < line.length(); d += 0.5)
+                    p.getWorld().spawnParticle(Particle.SCULK_SOUL, p.getLocation().add(0, 1, 0).add(line.clone().normalize().multiply(d)), 1, 0, 0, 0, 0);
+            }
             return true;
         }, () -> { temporary.remove(boat); boat.remove(); });
+    }
+
+    /** Hides armour and held items from everyone else. */
+    void hideGear(Player p, int ticks) {
+        ItemStack none = new ItemStack(Material.AIR);
+        for (int i = 0; i <= ticks; i += 5) {
+            boolean last = i + 5 > ticks;
+            Bukkit.getScheduler().runTaskLater(plugin, () -> {
+                if (!p.isOnline()) return;
+                for (org.bukkit.inventory.EquipmentSlot slot : new org.bukkit.inventory.EquipmentSlot[]{org.bukkit.inventory.EquipmentSlot.HEAD,
+                        org.bukkit.inventory.EquipmentSlot.CHEST, org.bukkit.inventory.EquipmentSlot.LEGS, org.bukkit.inventory.EquipmentSlot.FEET,
+                        org.bukkit.inventory.EquipmentSlot.HAND, org.bukkit.inventory.EquipmentSlot.OFF_HAND}) {
+                    ItemStack shown = last ? p.getInventory().getItem(slot) : none;
+                    for (Player o : Bukkit.getOnlinePlayers()) if (!o.equals(p)) o.sendEquipmentChange(p, slot, shown);
+                }
+            }, i);
+        }
+    }
+
+    // ghosts are helpless: no inventories, commands, spectating or teleports
+    private boolean ghost(Entity e) { return souls.containsKey(e.getUniqueId()); }
+    @EventHandler public void ghostInventory(org.bukkit.event.inventory.InventoryOpenEvent ev) { if (ghost(ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void ghostClick(org.bukkit.event.inventory.InventoryClickEvent ev) { if (ghost(ev.getWhoClicked())) ev.setCancelled(true); }
+    @EventHandler public void ghostTouchAt(PlayerInteractAtEntityEvent ev) { if (ghost(ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void ghostCommand(PlayerCommandPreprocessEvent ev) { if (ghost(ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void ghostUse(PlayerInteractEvent ev) { if (ghost(ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void ghostTouch(PlayerInteractEntityEvent ev) { if (ghost(ev.getPlayer())) ev.setCancelled(true); }
+    @EventHandler public void ghostSpectate(com.destroystokyo.paper.event.player.PlayerStartSpectatingEntityEvent ev) {
+        if (ghost(ev.getPlayer())) ev.setCancelled(true);
     }
 
     @EventHandler public void dismount(EntityDismountEvent ev) {
@@ -271,7 +306,15 @@ public class Extras implements Listener, CommandExecutor {
         Soul soul = new Soul(v, body);
         souls.put(v.getUniqueId(), soul);
         v.getPersistentDataContainer().set(soulKey, PersistentDataType.STRING, soul.mode.name());
+        v.closeInventory();
         v.setGameMode(GameMode.SPECTATOR);
+        new BukkitRunnable() {
+            @Override public void run() {
+                if (souls.get(v.getUniqueId()) != soul || !v.isOnline()) { cancel(); return; }
+                if (v.getSpectatorTarget() != null) v.setSpectatorTarget(null);
+                if (v.getOpenInventory().getTopInventory().getType() != org.bukkit.event.inventory.InventoryType.CRAFTING) v.closeInventory();
+            }
+        }.runTaskTimer(plugin, 1L, 1L);
         Bukkit.getScheduler().runTaskLater(plugin, () -> { if (souls.get(v.getUniqueId()) == soul) release(v.getUniqueId()); }, ticks);
     }
 
@@ -284,7 +327,7 @@ public class Extras implements Listener, CommandExecutor {
     }
 
     @EventHandler public void ghostTeleport(PlayerTeleportEvent ev) {
-        if (souls.containsKey(ev.getPlayer().getUniqueId()) && ev.getCause() == PlayerTeleportEvent.TeleportCause.SPECTATE) ev.setCancelled(true);
+        if (ghost(ev.getPlayer()) && ev.getCause() != PlayerTeleportEvent.TeleportCause.PLUGIN) ev.setCancelled(true);
     }
 
     @EventHandler public void quit(PlayerQuitEvent ev) {
@@ -376,11 +419,9 @@ public class Extras implements Listener, CommandExecutor {
                 health.addTransientModifier(new AttributeModifier(frail, -2, AttributeModifier.Operation.ADD_NUMBER));
             else if (own != Element.ARCANE && own != Element.WYRM) health.removeModifier(frail);
         }
-        if ((own == Element.EMBER || own == Element.VOLT) && !p.isDead() && p.isInWater()
+        if ((own == Element.EMBER && plugin.curses.waterProtection(p) == 0 || own == Element.VOLT) && !p.isDead() && p.isInWater()
                 && (p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE)) {
-            // 1 heart a second; Water Protection lowers it by 15% a level
-            double cut = Math.min(0.6, 0.15 * plugin.curses.waterProtection(p));
-            p.damage(1 - cut);
+            p.damage(1); // 1 heart a second
         }
         Element e = plugin.progress.passive(p);
         boolean survival = p.getGameMode() == GameMode.SURVIVAL || p.getGameMode() == GameMode.ADVENTURE;
@@ -411,7 +452,7 @@ public class Extras implements Listener, CommandExecutor {
         if (!ev.isFlying() || !canJump.remove(p.getUniqueId())) return;
         ev.setCancelled(true);
         p.setAllowFlight(false);
-        jump.put(p.getUniqueId(), System.currentTimeMillis() + 10_000);
+        jump.put(p.getUniqueId(), System.currentTimeMillis() + 8_000);
         p.setVelocity(p.getLocation().getDirection().multiply(0.6).setY(0.9));
         p.getWorld().spawnParticle(Particle.CLOUD, p.getLocation(), 30, 0.4, 0.1, 0.4, 0.05);
         p.getWorld().playSound(p.getLocation(), Sound.ENTITY_BREEZE_JUMP, 1f, 1f);

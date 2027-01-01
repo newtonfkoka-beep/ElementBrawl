@@ -26,7 +26,7 @@ import org.bukkit.util.Vector;
 public class Mythics implements Listener, CommandExecutor {
     private static final String[] NAMES = {"Meteor Shower", "Tidal Wave", "Wild Overgrowth", "Thunderstorm", "Netherite Body",
             "Heavy Bash", "Solar Sanctuary", "Soul Bound", "Silence", "Critical"};
-    private static final int[] COOLDOWN = {45, 30, 35, 50, 0, 20, 75, 80, 40, 30};
+    private static final int[] COOLDOWN = {45, 30, 35, 50, 120, 20, 75, 80, 40, 30};
     private static final Material[] CORE = {Material.MAGMA_BLOCK, Material.HEART_OF_THE_SEA, Material.MOSS_BLOCK, Material.LIGHTNING_ROD,
             Material.OBSIDIAN, Material.BREEZE_ROD, Material.GLOWSTONE, Material.ECHO_SHARD, Material.ENCHANTING_TABLE, Material.DRAGON_BREATH};
 
@@ -35,14 +35,15 @@ public class Mythics implements Listener, CommandExecutor {
         "Ride a wave for 5s. Its water lasts 18s and drowns, slows and reveals enemies.",
         "Roots enemies within 12 blocks, then damages and poisons them while healing allies.",
         "A storm that follows you: 8 strikes of 1.5 hearts with a short stun, at most 6 per target.",
-        "Your worn armour becomes netherite with Protection III, Unbreaking III, Mending and emerald Silence trims. It reverts when you die.",
-        "A sword hit while falling adds 55% of a mace's smash damage, every 20s.",
+        "Your worn armour becomes netherite for 60s, with Protection III, Unbreaking III, Mending and emerald Silence trims.",
+        "A sword hit while falling adds 55% of a mace's smash damage, like a mace, with no cooldown.",
         "An 8s zone that heals and protects allies and burns enemies.",
         "For 8s enemies are blind while your team sees. The next player you hit leaves their body as a ghost for 3s.",
         "Enemies within 12 blocks can't use abilities and get Weakness and Slowness for 20s.",
-        "17% chance for a melee hit to deal 300% damage."};
+        "25% chance for a melee hit to deal 150% damage."};
 
     private final Set<UUID> boosted = new HashSet<>();
+    private final Map<UUID, Long> netherite = new HashMap<>();
     private final BrawlPlugin plugin;
     private final NamespacedKey aghanim, original;
     private final Map<String, Long> ready = new HashMap<>();
@@ -65,9 +66,9 @@ public class Mythics implements Listener, CommandExecutor {
         List<Component> lore = new ArrayList<>();
         lore.add(Text.plain(NAMES[i], NamedTextColor.GOLD));
         lore.addAll(Text.wrap(DETAIL[i], "Your ultimate unlocks at level 5. This Aghanim upgrades it.",
-                i == Element.STONE.ordinal() ? "Protection IV instead of III."
+                i == Element.STONE.ordinal() ? "Keeps your armour netherite permanently, with Protection IV."
                         : i == Element.GALE.ordinal() ? "Bash bonus 80% instead of 55%."
-                        : i == Element.WYRM.ordinal() ? "Crit chance 25% instead of 17%."
+                        : i == Element.WYRM.ordinal() ? "35% chance and 200% damage."
                         : "+50% damage and duration, +35% range.",
                 "Only works for " + e.title + "."));
         meta.lore(lore);
@@ -85,11 +86,11 @@ public class Mythics implements Listener, CommandExecutor {
         return name == null ? null : Element.valueOf(name);
     }
 
-    private static boolean passive(Element e) { return e == Element.STONE || e == Element.GALE || e == Element.WYRM; }
+    private static boolean passive(Element e) { return e == Element.GALE || e == Element.WYRM; }
 
     /** Milliseconds left on this player's Aghanim, or -1 if there is no bar to show. */
     long barLeft(Player p, Element e) {
-        if (e == Element.STONE || e == Element.WYRM || !unlockedUltimate(p, e)) return -1;
+        if (e == Element.WYRM || e == Element.STONE && owns(p, e) || !unlockedUltimate(p, e)) return -1;
         return Math.max(0, ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis());
     }
     int barTotal(Element e) { return COOLDOWN[e.ordinal()] * 1000; }
@@ -99,6 +100,11 @@ public class Mythics implements Listener, CommandExecutor {
     private double r(Player p, double v) { return boosted.contains(p.getUniqueId()) ? v * 1.35 : v; }
     /** Duration and counts: +50% with the Aghanim. */
     private int t(Player p, int v) { return boosted.contains(p.getUniqueId()) ? v * 3 / 2 : v; }
+
+    void unroot(LivingEntity t) {
+        rooted.remove(t.getUniqueId());
+        if (t instanceof Mob mob) mob.setAI(true);
+    }
 
     void root(LivingEntity t, long millis) {
         rooted.merge(t.getUniqueId(), System.currentTimeMillis() + millis, Math::max);
@@ -123,6 +129,16 @@ public class Mythics implements Listener, CommandExecutor {
     }
 
     boolean has(Player p, Element e) { return owns(p, e); }
+    /** Visible silence effect: a purple ring over the head and a countdown. */
+    void silenceTick(Player p) {
+        long left = silenced.getOrDefault(p.getUniqueId(), 0L) - System.currentTimeMillis();
+        if (left <= 0) return;
+        Location head = p.getLocation().add(0, 2.3, 0);
+        for (int d = 0; d < 360; d += 30)
+            p.getWorld().spawnParticle(Particle.WITCH, head.clone().add(0.45 * Math.cos(Math.toRadians(d)), 0, 0.45 * Math.sin(Math.toRadians(d))), 1, 0, 0, 0, 0);
+        plugin.msg(p, "\u2716 SILENCED " + (left / 1000 + 1) + "s \u2716", NamedTextColor.DARK_PURPLE);
+    }
+
     boolean stunned(Player p) { return active(stunned, p); }
     void silenceSelf(Player p, long millis) { silenced.merge(p.getUniqueId(), System.currentTimeMillis() + millis, Math::max); }
     void refresh(Player p) { for (Element e : Element.values()) if (e != Element.GALE) ready.remove(p.getUniqueId() + e.name()); }
@@ -141,7 +157,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     String status(Player p, Element e) {
         if (!unlockedUltimate(p, e)) return "";
-        if (e == Element.STONE || e == Element.WYRM) return " | " + NAMES[e.ordinal()];
+        if (e == Element.WYRM || e == Element.STONE && owns(p, e)) return " | " + NAMES[e.ordinal()];
         long left = ready.getOrDefault(p.getUniqueId() + e.name(), 0L) - System.currentTimeMillis();
         return " | " + NAMES[e.ordinal()] + (left > 0 ? " " + (left / 1000 + 1) + "s" : " READY");
     }
@@ -153,13 +169,21 @@ public class Mythics implements Listener, CommandExecutor {
         if (passive(e) || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
         String key = p.getUniqueId() + e.name();
         long left = ready.getOrDefault(key, 0L) - System.currentTimeMillis();
+        if (e == Element.STONE) {
+            if (owns(p, e)) { plugin.msg(p, "Your Aghanim keeps you in netherite", NamedTextColor.AQUA); return; }
+            if (Arrays.stream(p.getInventory().getArmorContents()).allMatch(a -> a == null || a.getType().isAir())) {
+                plugin.msg(p, "Wear some armour first", NamedTextColor.RED);
+                return;
+            }
+        }
         if (left > 0) { plugin.msg(p, "Aghanim ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
-        ready.put(key, System.currentTimeMillis() + COOLDOWN[e.ordinal()] * 1000L);
+        ready.put(key, System.currentTimeMillis() + COOLDOWN[e.ordinal()] * 10L * plugin.settings.get("e." + e.name() + ".cooldown"));
         if (owns(p, e)) boosted.add(p.getUniqueId());
         else boosted.remove(p.getUniqueId());
         plugin.powers.fx(p, e, true);
         Bukkit.broadcast(Component.text(p.getName() + " used " + NAMES[e.ordinal()] + "!", e.color));
         switch (e) {
+            case STONE -> { netherite.put(p.getUniqueId(), System.currentTimeMillis() + 60_000); armorTick(p); }
             case EMBER -> meteors(p, e);
             case TIDE -> wave(p, e);
             case THORN -> overgrowth(p, e);
@@ -385,10 +409,7 @@ public class Mythics implements Listener, CommandExecutor {
         if (plugin.powers.abilityDamage || !(ev.getDamager() instanceof Player p)) return;
         if (active(stunned, p)) { ev.setCancelled(true); return; }
         double fall = p.getFallDistance();
-        if (fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !unlockedUltimate(p, Element.GALE)) return;
-        String key = p.getUniqueId() + Element.GALE.name();
-        if (ready.getOrDefault(key, 0L) > System.currentTimeMillis()) return;
-        ready.put(key, System.currentTimeMillis() + COOLDOWN[Element.GALE.ordinal()] * 1000L);
+        if (p.isGliding() || p.isFlying() || fall < 1.5 || !p.getInventory().getItemInMainHand().getType().name().endsWith("_SWORD") || !unlockedUltimate(p, Element.GALE)) return;
         double bonus = fall <= 3 ? 4 * fall : fall <= 8 ? 12 + 2 * (fall - 3) : 22 + (fall - 8);
         ev.setDamage(ev.getDamage() + bonus * (owns(p, Element.GALE) ? 0.8 : 0.55));
         p.setFallDistance(0);
@@ -458,7 +479,7 @@ public class Mythics implements Listener, CommandExecutor {
     /** Called once a second. */
     void armorTick(Player p) {
         if (p.isDead()) return;
-        if (!unlockedUltimate(p, Element.STONE)) { restoreAll(p); return; }
+        if (!unlockedUltimate(p, Element.STONE) || !owns(p, Element.STONE) && !active(netherite, p)) { restoreAll(p); return; }
         int protection = owns(p, Element.STONE) ? 4 : 3;
         PlayerInventory inv = p.getInventory();
         ItemStack[] worn = inv.getArmorContents();
@@ -485,6 +506,7 @@ public class Mythics implements Listener, CommandExecutor {
         stunned.remove(id);
         rooted.remove(id);
         silenced.remove(id);
+        netherite.remove(id);
     }
 
     @EventHandler public void quit(PlayerQuitEvent ev) { restoreAll(ev.getPlayer()); }

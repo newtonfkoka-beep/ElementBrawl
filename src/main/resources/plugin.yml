@@ -1,5 +1,5 @@
 name: ElementBrawl
-version: '11.0'
+version: '16.0'
 main: me.brawl.BrawlPlugin
 api-version: '26.3'
 commands:
@@ -46,3 +46,9 @@ commands:
     usage: '/skilltree'
   shopowner:
     usage: '/shopowner <spawn|remove> (op)'
+  attack:
+    usage: '/attack 1'
+  brawlconfig:
+    usage: '/brawlconfig (op)'
+  scythe:
+    usage: '/scythe <wooden|stone|copper|iron|golden|diamond|netherite|reaping|spewing> (op)'

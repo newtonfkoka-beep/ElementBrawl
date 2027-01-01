@@ -43,3 +43,15 @@ Each Aghanim exists once. Op: /aghanim reset clears the record.
 
 ## Version 8
 Cooldowns match the cooldown chart. Art bars are on by default (texture pack needed); /brawl hud switches to text.
+
+## Version 12
+/attack 1, /brawl weapon, /brawlconfig (op). Reroll Core is now the Crystal of Elements. Spears are banned.
+
+## Version 13
+/brawl second (needs the Dragon Egg). Skill Tomes drop on death. The new texture pack is needed for the 3D giant models.
+
+## Version 14
+Killers below level 5 take the level directly. Otherwise a Skill Tome drops; drop any item next to it to force it into your inventory.
+
+## Version 15
+Scythes: craft with MMM /   S /  S (M material, S stick). Books of Reaping and Spewing go on in an anvil. New texture pack needed.

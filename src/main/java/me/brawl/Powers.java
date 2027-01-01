@@ -89,7 +89,9 @@ public class Powers {
 
     void hit(Player p, LivingEntity t, double hearts) {
         Element mine = plugin.element(p);
-        double amount = hearts * 2 * plugin.progress.damageFactor(p);
+        double amount = hearts * 2;
+        if (mine != null) amount *= plugin.settings.get("e." + mine.name() + ".damage") / 100.0;
+        if (t instanceof Player o && plugin.element(o) == Element.WYRM) amount *= 1.05;
         if (mine != null) {
             Location mid = t.getLocation().add(0, 1, 0);
             t.getWorld().spawnParticle(mine.particle, mid, 30, 0.4, 0.6, 0.4, 0.1);
@@ -243,10 +245,19 @@ public class Powers {
             }
             case GALE -> { if (first) dash(p, e, 1.8, 2.5, t -> {}); else plugin.extras.ready(p); }
             case STONE -> {
-                if (first) dash(p, e, 1.4, 2, t -> effect(t, PotionEffectType.SLOWNESS, 2, 5));
+                if (first) dash(p, e, 1.4, 2, t -> plugin.mythics.root(t, 2500));
                 else {
                     boolean[] given = {false};
-                    slam(p, e, 0.7, 4, 2.5, t -> { if (!given[0]) { effect(p, PotionEffectType.ABSORPTION, 8, 2); given[0] = true; } });
+                    slam(p, e, 0.7, 4, 2.5, t -> {
+                        // a direct landing doubles the damage and stuns
+                        double dx = t.getLocation().getX() - p.getLocation().getX(), dz = t.getLocation().getZ() - p.getLocation().getZ();
+                        if (dx * dx + dz * dz <= 2.25) {
+                            t.setNoDamageTicks(0);
+                            hit(p, t, 2.5);
+                            plugin.mythics.stun(t, 2500);
+                            t.getWorld().spawnParticle(Particle.EXPLOSION, t.getLocation(), 3);
+                        }
+                        if (!given[0]) { effect(p, PotionEffectType.ABSORPTION, 8, 2); given[0] = true; } });
                 }
             }
             case DAWN -> {
@@ -305,9 +316,14 @@ public class Powers {
                         .filter(o -> (o.equals(p) || enemy(p, o)) && o.getLocation().distanceSquared(c) <= 49).toList());
                 effect(p, PotionEffectType.RESISTANCE, 10, 2);
                 repeat(p, 100, i -> {
-                    for (Player o : caged) if (!o.equals(p) && o.isOnline()) effect(o, PotionEffectType.SLOWNESS, 1, 4);
-                    for (int a = 0; a < 360; a += 12)
-                        c.getWorld().spawnParticle(e.particle, c.clone().add(7 * Math.cos(Math.toRadians(a)), 1, 7 * Math.sin(Math.toRadians(a))), 1);
+                    for (Player o : caged)
+                        if (!o.equals(p) && o.isOnline() && o.getWorld().equals(c.getWorld()) && o.getLocation().distanceSquared(c) <= 56) {
+                            effect(o, PotionEffectType.SLOWNESS, 1, 4);
+                            plugin.mythics.silenceSelf(o, 500);
+                        }
+                    for (int a = 0; a < 360; a += 8)
+                        for (double h = 0; h <= 6; h += 0.75)
+                            c.getWorld().spawnParticle(e.particle, c.clone().add(7 * Math.cos(Math.toRadians(a)), h, 7 * Math.sin(Math.toRadians(a))), 1);
                     for (Player o : caged)
                         if (o.isOnline() && !o.isDead() && o.getWorld().equals(c.getWorld()) && o.getLocation().distanceSquared(c) > 49)
                             o.setVelocity(c.toVector().subtract(o.getLocation().toVector()).normalize().multiply(0.8).setY(0.2));
@@ -323,6 +339,7 @@ public class Powers {
             }
             case UMBRA -> {
                 effect(p, PotionEffectType.INVISIBILITY, 3, 1);
+                plugin.extras.hideGear(p, 60);
                 effect(p, PotionEffectType.SPEED, 3, 2);
                 Bukkit.getScheduler().runTaskLater(plugin, () -> {
                     if (p.isOnline() && !p.isDead()) burst(p, e, p.getLocation(), 4, 5, t -> {});

@@ -28,10 +28,15 @@ public class BrawlPlugin extends JavaPlugin {
     Book book;
     Extras extras;
     Traits traits;
+    Weapons weapons;
+    Settings settings;
+    Scythes scythes;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
         key = new NamespacedKey(this, "element");
+        settings = new Settings(this);
+        weapons = new Weapons(this);
         powers = new Powers(this);
         progress = new Progress(this);
         getServer().getPluginManager().registerEvents(progress, this);
@@ -57,6 +62,15 @@ public class BrawlPlugin extends JavaPlugin {
         traits = new Traits(this);
         getServer().getPluginManager().registerEvents(traits, this);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(traits::tick), 20L, 10L);
+        getServer().getPluginManager().registerEvents(settings, this);
+        getServer().getPluginManager().registerEvents(weapons, this);
+        getCommand("attack").setExecutor(weapons);
+        getCommand("brawlconfig").setExecutor(settings);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(weapons::tick), 20L, 5L);
+        scythes = new Scythes(this);
+        getServer().getPluginManager().registerEvents(scythes, this);
+        getCommand("scythe").setExecutor(scythes);
+        getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(mythics::silenceTick), 20L, 5L);
         book = new Book(this);
         getServer().getPluginManager().registerEvents(book, this);
         for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
@@ -80,7 +94,7 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); weapons.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -110,7 +124,7 @@ public class BrawlPlugin extends JavaPlugin {
         if (have < cost) { msg(p, "Not enough Elixir (" + have + "/" + cost + ")", NamedTextColor.RED); return; }
         if (!powers.cast(p, e, slot)) { msg(p, "No target", NamedTextColor.GRAY); return; }
         if (cost > 0) elixir.put(p.getUniqueId(), have - cost);
-        long length = (long) (e.cooldowns[slot] * 1000L * progress.cooldownFactor(p));
+        long length = e.cooldowns[slot] * 10L * settings.get("e." + e.name() + ".cooldown");
         cd[index] = charged ? Math.max(cd[index], now) + length : now + length;
         duration.put(p.getUniqueId() + ":" + index, length);
         powers.fx(p, e, slot == 2);
@@ -137,6 +151,11 @@ public class BrawlPlugin extends JavaPlugin {
             }
             case "skills" -> progress.openTree(p);
             case "hud" -> progress.toggleHud(p);
+            case "weapon" -> weapons.openChoice(p);
+            case "second" -> {
+                if (!p.getInventory().contains(org.bukkit.Material.DRAGON_EGG)) p.sendMessage("You need the Dragon Egg.");
+                else weapons.openChoice(p, true);
+            }
             case "give" -> {
                 if (!p.isOp() || args.length != 2 || !args[1].matches("reroll|tome")) return false;
                 p.getInventory().addItem(progress.custom(args[1]));

@@ -73,12 +73,18 @@ public class Traits implements Listener {
 
     void amplify(Player p) {
         health(p, "amplify_cost", -2, 15);
-        Powers.effect(p, PotionEffectType.STRENGTH, 15, 2);
+        var power = p.getAttribute(Attribute.ATTACK_DAMAGE);
+        NamespacedKey might = new NamespacedKey(plugin, "amplify_damage");
+        if (power != null) {
+            power.removeModifier(might);
+            power.addTransientModifier(new AttributeModifier(might, 0.5, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
+            Bukkit.getScheduler().runTaskLater(plugin, () -> power.removeModifier(might), 300L);
+        }
         var speed = p.getAttribute(Attribute.ATTACK_SPEED);
         if (speed == null) return;
         NamespacedKey key = new NamespacedKey(plugin, "amplify_speed");
         speed.removeModifier(key);
-        speed.addTransientModifier(new AttributeModifier(key, 0.5, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
+        speed.addTransientModifier(new AttributeModifier(key, 0.25, AttributeModifier.Operation.MULTIPLY_SCALAR_1));
         Bukkit.getScheduler().runTaskLater(plugin, () -> speed.removeModifier(key), 300L);
     }
 
@@ -104,18 +110,36 @@ public class Traits implements Listener {
             drain(p, t);
         }
         int level = plugin.progress.points(p);
-        if (level >= 1 && hits.merge(p.getUniqueId(), 1, Integer::sum) % 5 == 0) {
+        if (level >= 1 && plugin.weapons.fullHit(p) && hits.merge(p.getUniqueId(), 1, Integer::sum) % 5 == 0) {
             t.setHealth(Math.max(1, t.getHealth() - 1)); // steals half a heart, never the killing blow
             Powers.heal(p, 0.5);
         }
         // Critical (ultimate): 17% chance of triple damage, 25% with the Aghanim
-        if (level >= 5 && ThreadLocalRandom.current().nextDouble() < (plugin.mythics.has(p, Element.WYRM) ? 0.25 : 0.17)) {
-            ev.setDamage(ev.getDamage() * 3);
+        if (level >= 5 && ThreadLocalRandom.current().nextDouble() * 100 < plugin.settings.get(plugin.mythics.has(p, Element.WYRM) ? "g.critchance_agh" : "g.critchance")) {
+            ev.setDamage(ev.getDamage() * plugin.settings.get(plugin.mythics.has(p, Element.WYRM) ? "g.critdamage_agh" : "g.critdamage") / 100.0);
             t.getWorld().spawnParticle(Particle.CRIT, t.getLocation().add(0, 1, 0), 60, 0.4, 0.6, 0.4, 0.5);
             p.playSound(p.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1f, 0.6f);
             plugin.msg(p, "CRITICAL!", NamedTextColor.DARK_RED);
         }
     }
+
+    private void cleanse(Player p) {
+        bloodArmed.remove(p.getUniqueId());
+        for (String name : new String[]{"gorged", "drained", "amplify_cost", "amplify_damage", "amplify_speed"}) {
+            timed.remove(p.getUniqueId() + name);
+            for (Attribute type : new Attribute[]{Attribute.MAX_HEALTH, Attribute.ATTACK_DAMAGE, Attribute.ATTACK_SPEED}) {
+                var a = p.getAttribute(type);
+                if (a != null) a.removeModifier(new NamespacedKey(plugin, name));
+            }
+        }
+    }
+
+    @EventHandler public void death(PlayerDeathEvent ev) { cleanse(ev.getEntity()); }
+    @EventHandler public void respawn(org.bukkit.event.player.PlayerRespawnEvent ev) {
+        Bukkit.getScheduler().runTask(plugin, () -> cleanse(ev.getPlayer()));
+    }
+    @EventHandler public void joined(org.bukkit.event.player.PlayerJoinEvent ev) { cleanse(ev.getPlayer()); }
+    @EventHandler public void left(org.bukkit.event.player.PlayerQuitEvent ev) { cleanse(ev.getPlayer()); }
 
     private boolean ancientCity(Player p) {
         var at = p.getLocation();

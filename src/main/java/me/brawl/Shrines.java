@@ -178,10 +178,8 @@ public class Shrines implements Listener {
         if (held != null) {
             marked.add(p.getUniqueId());
             p.setGlowing(true);
-            p.playerListName(Component.text("\u2726 " + p.getName() + " \u2726", held.color).decorate(TextDecoration.BOLD));
         } else if (marked.remove(p.getUniqueId())) {
             p.setGlowing(false);
-            p.playerListName(null);
         }
     }
 

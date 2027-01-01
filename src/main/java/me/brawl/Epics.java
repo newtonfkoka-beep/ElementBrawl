@@ -29,7 +29,7 @@ public class Epics implements Listener, CommandExecutor {
         {"Wear it (right-click or /item 3).", "For 15s: double attack speed, but your abilities are silenced.", "Then it becomes a normal iron helmet."},
         {"Right-click or /item 4.", "Throw it and teleport where it lands. Gives Speed I and 20% attack speed for 5s. Fails if a player hit you in the last 5s.", "Cooldown: 60s."},
         {"Arrows ignore creep armour and cut a player's armour by 20% for 5s.", "Cannot have Multishot."},
-        {"Put in an anvil with armour.", "Less drowning and Hydro damage. Stacks to level IV.", "Lets cursed Pyro players swim."}};
+        {"Put in an anvil with armour.", "Makes Pyro immune to water.", "Gives no damage protection."}};
 
     private final BrawlPlugin plugin;
     private final NamespacedKey epic, arrow, dagger, madness, dash, shred;
@@ -241,9 +241,9 @@ public class Epics implements Listener, CommandExecutor {
         ItemStack out = armour.clone();
         var meta = out.getItemMeta();
         int level = meta.getPersistentDataContainer().getOrDefault(water, PersistentDataType.INTEGER, 0) + 1;
-        if (level > 4) return;
+        if (level > 1) return;
         meta.getPersistentDataContainer().set(water, PersistentDataType.INTEGER, level);
-        meta.lore(List.of(Component.text("Water Protection " + level, NamedTextColor.GRAY)));
+        meta.lore(List.of(Component.text("Water Protection", NamedTextColor.GRAY)));
         out.setItemMeta(meta);
         ev.setResult(out);
         ev.getView().setRepairCost(5);

@@ -33,6 +33,8 @@ public class Listeners implements Listener {
                 p.closeInventory();
                 p.sendMessage(net.kyori.adventure.text.Component.text("You are now " + menu.shown.title + "!", menu.shown.color)
                         .decorate(net.kyori.adventure.text.format.TextDecoration.BOLD));
+                plugin.weapons.clear(p); // always follow up with the weapon menu
+                plugin.weapons.openChoice(p);
             }
         });
     }

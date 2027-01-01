@@ -43,10 +43,6 @@ public class Curses implements Listener {
 
     @EventHandler(ignoreCancelled = true) public void damage(EntityDamageEvent ev) {
         if (!(ev.getEntity() instanceof Player p)) return;
-        // Water Protection: 8% less per level (max 64%) against drowning and Tide attacks
-        boolean fromTide = ev instanceof EntityDamageByEntityEvent hit && hit.getDamager() instanceof Player a && plugin.element(a) == Element.TIDE;
-        if (fromTide || ev.getCause() == DamageCause.DROWNING)
-            ev.setDamage(ev.getDamage() * (1 - Math.min(0.64, waterProtection(p) * 0.08)));
         if (!active(p)) return;
         Element e = plugin.element(p);
         DamageCause c = ev.getCause();

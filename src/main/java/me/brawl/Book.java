@@ -29,6 +29,15 @@ public class Book implements Listener, CommandExecutor {
         {"god_apple", "GDG/DAD/GDG", "G=GOLD_BLOCK", "D=DIAMOND_BLOCK", "A=GOLDEN_APPLE"},
         {"stormbreaker", "NLN/NAN/ S ", "N=NETHERITE_INGOT", "L=LIGHTNING_ROD", "A=NETHERITE_AXE", "S=NETHER_STAR"},
         {"hammer", "BBB/BMB/ N ", "B=NETHERITE_BLOCK", "M=MACE", "N=NETHER_STAR"},
+        {"scythe_wooden", "MMM/  S/ S ", "M=OAK_PLANKS", "S=STICK"},
+        {"scythe_stone", "MMM/  S/ S ", "M=COBBLESTONE", "S=STICK"},
+        {"scythe_copper", "MMM/  S/ S ", "M=COPPER_INGOT", "S=STICK"},
+        {"scythe_iron", "MMM/  S/ S ", "M=IRON_INGOT", "S=STICK"},
+        {"scythe_golden", "MMM/  S/ S ", "M=GOLD_INGOT", "S=STICK"},
+        {"scythe_diamond", "MMM/  S/ S ", "M=DIAMOND", "S=STICK"},
+        {"scythe_netherite", "MMM/  S/ S ", "M=NETHERITE_INGOT", "S=STICK"},
+        {"reaping", "EFE/EBE/EEE", "E=ENDER_PEARL", "F=FISHING_ROD", "B=BOOK"},
+        {"spewing", "RGR/RBR/RRR", "R=REDSTONE_BLOCK", "G=GHAST_TEAR", "B=BOOK"},
         {"dragonbane", " B / E / S ", "B=DRAGON_BREATH", "E=DRAGON_EGG", "S=NETHERITE_SWORD"}
     };
 
