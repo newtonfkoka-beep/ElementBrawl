@@ -31,6 +31,8 @@ public class BrawlPlugin extends JavaPlugin {
     Weapons weapons;
     Settings settings;
     Scythes scythes;
+    Gui gui;
+    Arsenal arsenal;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -72,6 +74,10 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(scythes, this);
         getCommand("scythe").setExecutor(scythes);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(mythics::silenceTick), 20L, 5L);
+        gui = new Gui(this);
+        arsenal = new Arsenal(this);
+        getServer().getPluginManager().registerEvents(arsenal, this);
+        getCommand("menu").setExecutor(gui);
         book = new Book(this);
         getServer().getPluginManager().registerEvents(book, this);
         for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
@@ -95,7 +101,7 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); weapons.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); weapons.shutdown(); arsenal.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -105,6 +111,7 @@ public class BrawlPlugin extends JavaPlugin {
     /** Cooldowns are kept on purpose, so re-selecting cannot reset them. */
     void choose(Player p, Element e) {
         powers.cleanup(p);
+        traits.purge(p); // nothing from the old element may linger
         if (e == null) p.getPersistentDataContainer().remove(key);
         else p.getPersistentDataContainer().set(key, PersistentDataType.STRING, e.name());
     }
@@ -152,6 +159,8 @@ public class BrawlPlugin extends JavaPlugin {
             }
             case "skills" -> progress.openTree(p);
             case "hud" -> progress.toggleHud(p);
+            case "menu" -> gui.main(p);
+            case "pick" -> { if (args.length >= 2) weapons.choose(p, args[1], args.length > 2); }
             case "weapon" -> weapons.openChoice(p);
             case "second" -> {
                 if (!p.getInventory().contains(org.bukkit.Material.DRAGON_EGG)) p.sendMessage("You need the Dragon Egg.");

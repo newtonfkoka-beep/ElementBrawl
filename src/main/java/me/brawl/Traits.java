@@ -123,15 +123,25 @@ public class Traits implements Listener {
         }
     }
 
+    /** Modifiers that belong to items; removing them would break the item while held. */
+    private static final Set<String> ITEM_KEYS = Set.of("hammer_speed", "scythe_damage", "scythe_speed");
+
+    void purge(Player p) { cleanse(p); }
+
     private void cleanse(Player p) {
         bloodArmed.remove(p.getUniqueId());
-        for (String name : new String[]{"gorged", "drained", "amplify_cost", "amplify_damage", "amplify_speed"}) {
-            timed.remove(p.getUniqueId() + name);
-            for (Attribute type : new Attribute[]{Attribute.MAX_HEALTH, Attribute.ATTACK_DAMAGE, Attribute.ATTACK_SPEED}) {
-                var a = p.getAttribute(type);
-                if (a != null) a.removeModifier(new NamespacedKey(plugin, name));
-            }
+        timed.keySet().removeIf(k -> k.startsWith(p.getUniqueId().toString()));
+        for (Attribute type : Registry.ATTRIBUTE) {
+            var a = p.getAttribute(type);
+            if (a == null) continue;
+            for (AttributeModifier m : new ArrayList<>(a.getModifiers()))
+                if (m.getKey().getNamespace().equals("elementbrawl") && !ITEM_KEYS.contains(m.getKey().getKey()))
+                    a.removeModifier(m);
         }
+        var knock = p.getAttribute(Attribute.KNOCKBACK_RESISTANCE);
+        if (knock != null) knock.setBaseValue(0);
+        var max = p.getAttribute(Attribute.MAX_HEALTH);
+        if (max != null && !p.isDead() && p.getHealth() > max.getValue()) p.setHealth(max.getValue());
     }
 
     @EventHandler public void death(PlayerDeathEvent ev) { cleanse(ev.getEntity()); }

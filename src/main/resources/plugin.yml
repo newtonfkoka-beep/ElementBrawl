@@ -1,5 +1,5 @@
 name: ElementBrawl
-version: '20.0'
+version: '22.0'
 main: me.brawl.BrawlPlugin
 api-version: '26.3'
 commands:
@@ -54,3 +54,5 @@ commands:
     usage: '/scythe <wooden|stone|copper|iron|golden|diamond|netherite|reaping|spewing> (op)'
   weapon:
     usage: '/weapon select (op)'
+  menu:
+    usage: '/menu'

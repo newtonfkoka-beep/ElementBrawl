@@ -55,3 +55,6 @@ Killers below level 5 take the level directly. Otherwise a Skill Tome drops; dro
 
 ## Version 15
 Scythes: craft with MMM /   S /  S (M material, S stick). Books of Reaping and Spewing go on in an anvil. New texture pack needed.
+
+## Version 21
+/menu opens the button menu. Bow beams, trident storm, dual wield, wind charge boost.
