@@ -81,7 +81,7 @@ public class Relics implements Listener, CommandExecutor {
     private boolean cooling(Player p, String what, int seconds) {
         String k = p.getUniqueId() + what;
         long left = ready.getOrDefault(k, 0L) - System.currentTimeMillis();
-        if (left > 0) { plugin.msg(p, "Ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return true; }
+        if (left > 0) { return true; }
         ready.put(k, System.currentTimeMillis() + seconds * 1000L);
         return false;
     }

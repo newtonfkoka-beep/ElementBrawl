@@ -32,7 +32,9 @@ public class Weapons implements Listener, CommandExecutor {
 
     private final BrawlPlugin plugin;
     private final NamespacedKey chosen, arrowKind, speedKey, secondKey, hexKey;
-    private final Map<UUID, Integer> bowShots = new HashMap<>(), homingLeft = new HashMap<>();
+    private final Map<UUID, Integer> bowShots = new HashMap<>();
+    private final Set<UUID> homingOn = new HashSet<>();
+    private final Map<UUID, Long> lost = new HashMap<>(), ballista = new HashMap<>(), ballistaShot = new HashMap<>();
     private final Map<UUID, Long> hexed = new HashMap<>();
     private final Set<UUID> struck = new HashSet<>(), eggTold = new HashSet<>();
     private final Map<UUID, Integer> charge = new HashMap<>(), combo = new HashMap<>(), crits = new HashMap<>();
@@ -74,7 +76,7 @@ public class Weapons implements Listener, CommandExecutor {
     void clear(Player p) {
         p.getPersistentDataContainer().remove(secondKey);
         hexed.remove(p.getUniqueId());
-        homingLeft.remove(p.getUniqueId());
+        homingOn.remove(p.getUniqueId());
         bowShots.remove(p.getUniqueId());
         p.getPersistentDataContainer().remove(chosen);
         charge.remove(p.getUniqueId());
@@ -85,7 +87,8 @@ public class Weapons implements Listener, CommandExecutor {
         Material m = p.getInventory().getItemInMainHand().getType();
         return switch (w) {
             case FIST -> m.isAir();
-            case CROSSBOW, BOW, TRIDENT, COBWEB, WINDCHARGE -> m == w.icon;
+            case CROSSBOW, BOW, TRIDENT, WINDCHARGE -> m == w.icon;
+            case COBWEB -> m.name().endsWith("_SWORD");
             case AXE -> m.name().endsWith("_AXE");
             default -> m.name().endsWith("_" + w.name()) && !plugin.scythes.isScythe(p.getInventory().getItemInMainHand());
         };
@@ -97,7 +100,7 @@ public class Weapons implements Listener, CommandExecutor {
     private double passiveScale(Weapon w) { return plugin.settings.get("w." + w.name() + ".damage") / 100.0; }
 
     /** Damage from a weapon ability, in hearts. */
-    private void strike(Player p, LivingEntity t, Weapon w, double hearts) {
+    void strike(Player p, LivingEntity t, Weapon w, double hearts) {
         double amount = hearts * 2 * plugin.settings.get("w." + w.name() + ".active") / 100.0;
         if (t instanceof Player o && plugin.element(o) == Element.WYRM) amount *= 1.05;
         t.setNoDamageTicks(0);
@@ -107,38 +110,80 @@ public class Weapons implements Listener, CommandExecutor {
 
     private void gain(Player p, Weapon w) {
         if (weapon(p) != w) return; // only your main trait charges an active
-        int n = Math.min(need(w), charge.merge(p.getUniqueId(), 1, Integer::sum));
-        charge.put(p.getUniqueId(), n);
-        plugin.msg(p, w.title + (n >= need(w) ? " READY: /attack 1" : " charge " + n + "/" + need(w)), NamedTextColor.GOLD);
+        lastHit.put(p.getUniqueId(), System.currentTimeMillis());
+        int before = charge.getOrDefault(p.getUniqueId(), 0);
+        if (before >= need(w)) return;
+        charge.put(p.getUniqueId(), before + 1);
+        if (before + 1 >= need(w)) p.playSound(p.getLocation(), Sound.BLOCK_AMETHYST_BLOCK_CHIME, 1f, 1.6f);
+    }
+
+    /** A partly filled bar is lost when you are hit or stop attacking. A full one is kept. */
+    private void lose(Player p) {
+        Weapon w = weapon(p);
+        if (w == null || w == Weapon.COBWEB || w == Weapon.WINDCHARGE) return;
+        int have = charge.getOrDefault(p.getUniqueId(), 0);
+        if (have == 0 || have >= need(w)) return;
+        charge.remove(p.getUniqueId());
+        combo.remove(p.getUniqueId());
+        lost.put(p.getUniqueId(), System.currentTimeMillis() + 2000);
+        p.playSound(p.getLocation(), Sound.BLOCK_GLASS_BREAK, 0.6f, 0.8f);
+    }
+
+    /** Weapon icon and an upright meter that fills from the bottom; needs the texture pack. */
+    private Component meter(Player p, Weapon w, long now) {
+        boolean cooling = ready.getOrDefault(p.getUniqueId(), 0L) > now;
+        boolean broken = lost.getOrDefault(p.getUniqueId(), 0L) > now;
+        int max = need(w), have = Math.min(max, charge.getOrDefault(p.getUniqueId(), 0));
+        boolean usable = have >= max && !cooling;
+        int base = 0xE900 + w.ordinal() * 16;
+        int glyph = broken ? base + 13 : usable ? base + ((now / 300) % 2 == 0 ? 11 : 12) : base + have * 10 / max;
+        return Component.text("  " + (char) (0xE400 + w.ordinal()) + (char) glyph, NamedTextColor.WHITE)
+                .font(net.kyori.adventure.key.Key.key("brawl", "hud"))
+                .append(Component.text(usable ? " READY" : "", NamedTextColor.GREEN).font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
 
     Component status(Player p) {
         Weapon w = weapon(p);
         if (w == null) return Component.empty();
-        long left = ready.getOrDefault(p.getUniqueId(), 0L) - System.currentTimeMillis();
-        String state = left > 0 ? (left / 1000 + 1) + "s" : charge.getOrDefault(p.getUniqueId(), 0) + "/" + need(w);
-        return Component.text("  " + w.title + " " + state, NamedTextColor.GOLD);
+        long now = System.currentTimeMillis();
+        if (!p.getPersistentDataContainer().has(new NamespacedKey(plugin, "text_hud"), PersistentDataType.BYTE)) return meter(p, w, now);
+        Component name = Component.text("  " + w.title + " ", NamedTextColor.GOLD);
+        if (lost.getOrDefault(p.getUniqueId(), 0L) > now)
+            return name.append(Component.text("\u2716 CHARGE LOST", NamedTextColor.RED, net.kyori.adventure.text.format.TextDecoration.BOLD));
+        long left = ready.getOrDefault(p.getUniqueId(), 0L) - now;
+        if (left > 0) return name;
+        int max = need(w), have = Math.min(max, charge.getOrDefault(p.getUniqueId(), 0));
+        int filled = have * 10 / max;
+        if (have >= max) { // glowing outline: flashes between two bright colours
+            var glow = (now / 300) % 2 == 0 ? NamedTextColor.YELLOW : NamedTextColor.WHITE;
+            return name.append(Component.text("\u2726[" + "\u25AE".repeat(10) + "]\u2726", glow, net.kyori.adventure.text.format.TextDecoration.BOLD));
+        }
+        return name.append(Component.text("[", NamedTextColor.GRAY))
+                .append(Component.text("\u25AE".repeat(filled), NamedTextColor.GOLD))
+                .append(Component.text("\u25AE".repeat(10 - filled), NamedTextColor.DARK_GRAY))
+                .append(Component.text("]", NamedTextColor.GRAY));
     }
 
     // ---- selection ----
 
     void openChoice(Player p) { openChoice(p, false); }
 
-    void openChoice(Player p, boolean second) {
-        Choice c = new Choice();
-        c.second = second;
-        c.inv = Bukkit.createInventory(c, 18, Component.text(second ? "Dragon Egg: second passive" : "Choose your weapon trait"));
-        for (Weapon w : Weapon.values()) {
-            if (plugin.settings.get("w." + w.name() + ".enabled") == 0) continue;
-            ItemStack item = new ItemStack(w.icon);
-            var meta = item.getItemMeta();
-            meta.displayName(Text.plain(w.title, NamedTextColor.GOLD));
-            meta.lore(Text.wrap("Passive: " + w.passive, "Active: " + w.active,
-                    "Charge: " + need(w) + ". Cooldown: " + plugin.settings.get("w." + w.name() + ".cooldown") + "s."));
-            item.setItemMeta(meta);
-            c.inv.setItem(w.ordinal(), item);
+    void openChoice(Player p, boolean second) { plugin.gui.weapons(p, second); }
+
+    /** Run by the buttons of the weapon menu. */
+    void choose(Player p, String name, boolean second) {
+        Weapon w = Arrays.stream(Weapon.values()).filter(x -> x.name().equalsIgnoreCase(name)).findFirst().orElse(null);
+        if (w == null || plugin.settings.get("w." + w.name() + ".enabled") == 0) return;
+        if (second) {
+            if (w == weapon(p) || !p.getInventory().contains(Material.DRAGON_EGG) || (second(p) != null && !p.isOp())) return;
+        } else if (weapon(p) != null && !p.isOp()) {
+            p.sendMessage("You already have a weapon. A Crystal of Elements lets you pick again.");
+            return;
         }
-        p.openInventory(c.inv);
+        plugin.traits.purge(p);
+        p.getPersistentDataContainer().set(second ? secondKey : chosen, PersistentDataType.STRING, w.name());
+        if (!second) charge.remove(p.getUniqueId());
+        p.sendMessage(Component.text((second ? "Second passive: " : "Weapon trait: ") + w.title, NamedTextColor.GOLD));
     }
 
     @EventHandler public void pick(InventoryClickEvent ev) {
@@ -168,26 +213,31 @@ public class Weapons implements Listener, CommandExecutor {
     // ---- /attack 1 ----
 
     @Override public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (cmd.getName().equals("weapon")) {
+            if (!(sender instanceof Player p) || !p.isOp() || args.length != 1 || !args[0].equalsIgnoreCase("select")) return false;
+            openChoice(p);
+            return true;
+        }
         if (!(sender instanceof Player p) || args.length != 1 || !args[0].equals("1")) return false;
         Weapon w = weapon(p);
         if (w == null) { openChoice(p); return true; }
         if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.mythics.blocked(p) || plugin.powers.busy(p)) return true;
         long left = ready.getOrDefault(p.getUniqueId(), 0L) - System.currentTimeMillis();
-        if (left > 0) { plugin.msg(p, "Ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return true; }
-        if (charge.getOrDefault(p.getUniqueId(), 0) < need(w)) { plugin.msg(p, "Not charged yet", NamedTextColor.RED); return true; }
+        if (left > 0) { return true; }
+        if (charge.getOrDefault(p.getUniqueId(), 0) < need(w)) { return true; }
         charge.remove(p.getUniqueId());
         ready.put(p.getUniqueId(), System.currentTimeMillis() + plugin.settings.get("w." + w.name() + ".cooldown") * 1000L);
         switch (w) {
             case CROSSBOW -> ballista(p);
             case AXE -> titanAxe(p);
-            case BOW -> hexed.put(p.getUniqueId(), System.currentTimeMillis() + 10_000);
-            case TRIDENT -> wave(p);
+            case BOW -> plugin.arsenal.beams(p);
+            case TRIDENT -> plugin.arsenal.storm(p);
             case WINDCHARGE -> giantCharge(p);
             case COBWEB -> {
                 for (LivingEntity t : plugin.powers.enemies(p, p.getLocation(), 7)) web(t.getLocation().getBlock());
             }
             case FIST -> gloves(p);
-            case SWORD -> dance.put(p.getUniqueId(), System.currentTimeMillis() + 8000);
+            case SWORD -> { dance.put(p.getUniqueId(), System.currentTimeMillis() + 8000); plugin.arsenal.dualWield(p); }
             case PICKAXE -> palm(p);
             case SHOVEL -> bury(p);
         }
@@ -243,20 +293,36 @@ public class Weapons implements Listener, CommandExecutor {
     }
 
     private void ballista(Player p) {
+        ballista.put(p.getUniqueId(), System.currentTimeMillis() + 15_000);
         ItemDisplay bow = model(p.getEyeLocation().add(0, 2, 0), "giant_crossbow", 2.5f);
-        run(p, 3, 25, i -> {
-            LivingEntity t = target(p);
-            Location from = p.getEyeLocation().add(0, 2, 0);
-            Vector dir = t != null ? t.getEyeLocation().toVector().subtract(from.toVector()).normalize() : p.getEyeLocation().getDirection();
-            bow.teleport(from.clone().setDirection(dir));
-            Arrow a = p.getWorld().spawnArrow(from.clone().add(dir.clone().multiply(2)), dir, 3.2f, 0.5f);
-            a.setShooter(p);
-            a.setPierceLevel(5);
-            a.setDamage(a.getDamage() * 2 * plugin.settings.get("w.CROSSBOW.active") / 100.0);
-            a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
-            a.getPersistentDataContainer().set(arrowKind, PersistentDataType.STRING, "giant");
-            p.getWorld().playSound(from, Sound.ITEM_CROSSBOW_SHOOT, 1f, 1.2f);
-        }, () -> remove(bow));
+        plugin.msg(p, "Left click to fire the ballista", NamedTextColor.GOLD);
+        run(p, 2, 150, i -> bow.teleport(p.getEyeLocation().add(0, 2, 0)), () -> {
+            ballista.remove(p.getUniqueId());
+            remove(bow);
+        });
+    }
+
+    private void fireBallista(Player p) {
+        long now = System.currentTimeMillis();
+        if (ballista.getOrDefault(p.getUniqueId(), 0L) < now || now - ballistaShot.getOrDefault(p.getUniqueId(), 0L) < 250
+                || plugin.mythics.blocked(p)) return;
+        ballistaShot.put(p.getUniqueId(), now);
+        Location from = p.getEyeLocation().add(0, 2, 0);
+        var aim = p.rayTraceBlocks(60);
+        Location point = aim != null ? aim.getHitPosition().toLocation(p.getWorld())
+                : p.getEyeLocation().add(p.getEyeLocation().getDirection().multiply(40));
+        Vector dir = point.toVector().subtract(from.toVector()).normalize();
+        Arrow a = p.getWorld().spawnArrow(from.clone().add(dir.clone().multiply(2)), dir, 3.2f, 0.5f);
+        a.setShooter(p);
+        a.setPierceLevel(5);
+        a.setDamage(a.getDamage() * 2 * plugin.settings.get("w.CROSSBOW.active") / 100.0);
+        a.setPickupStatus(AbstractArrow.PickupStatus.DISALLOWED);
+        a.getPersistentDataContainer().set(arrowKind, PersistentDataType.STRING, "giant");
+        p.getWorld().playSound(from, Sound.ITEM_CROSSBOW_SHOOT, 1f, 1.2f);
+    }
+
+    @EventHandler public void fireClick(PlayerInteractEvent ev) {
+        if (ev.getAction().isLeftClick()) fireBallista(ev.getPlayer());
     }
 
     private void titanAxe(Player p) {
@@ -325,7 +391,7 @@ public class Weapons implements Listener, CommandExecutor {
         LivingEntity t = target(p);
         if (t == null) return;
         Location at = t.getLocation();
-        ItemDisplay left = model(at, "giant_glove", 2f);
+        ItemDisplay left = model(at, "giant_glove_l", 2f);
         ItemDisplay right = model(at, "giant_glove", 2f);
         run(p, 2, 40, i -> {
             if (t.isDead()) return;
@@ -404,9 +470,13 @@ public class Weapons implements Listener, CommandExecutor {
 
     @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true) public void melee(EntityDamageByEntityEvent ev) {
         if (plugin.powers.abilityDamage) return;
+        if (ev.getDamager() instanceof Player clicker) fireBallista(clicker);
         if (ev.getEntity() instanceof Player hurt) {
             Weapon w = weapon(hurt);
-            if (w != null && w != Weapon.COBWEB && w != Weapon.WINDCHARGE) combo.remove(hurt.getUniqueId()); // taking a hit breaks a combo
+            if (w != null && !ev.getDamager().equals(hurt)) {
+                lose(hurt);
+                if (homingOn.remove(hurt.getUniqueId())) { bowShots.remove(hurt.getUniqueId()); plugin.msg(hurt, "Homing lost", NamedTextColor.RED); }
+            }
         }
         if (ev.getDamager() instanceof AbstractArrow arrow) { arrowHit(ev, arrow); return; }
         if (!(ev.getDamager() instanceof Player p) || !(ev.getEntity() instanceof LivingEntity t)
@@ -442,14 +512,17 @@ public class Weapons implements Listener, CommandExecutor {
             case TRIDENT -> {
                 gain(p, w);
                 if (t instanceof Player o && o.isBlocking()) { o.clearActiveItem(); o.setCooldown(Material.SHIELD, 100); }
-                if (ThreadLocalRandom.current().nextDouble() < 0.05) {
+                boolean stun = ThreadLocalRandom.current().nextDouble() < 0.2;
+                boolean storm = plugin.arsenal.storming(p);
+                if (stun || storm) {
                     t.getWorld().strikeLightningEffect(t.getLocation());
-                    plugin.mythics.stun(t, 1500);
+                    if (storm) Bukkit.getScheduler().runTask(plugin, () -> { if (!t.isDead()) strike(p, t, Weapon.TRIDENT, 1); });
+                    if (stun) plugin.mythics.stun(t, 1500);
                 }
             }
             case SWORD -> {
-                if (n % 3 == 0) tripleSweep(p, t, ev.getDamage());
-                if (w == weapon(p) && dance.getOrDefault(id, 0L) > now) ev.setDamage(ev.getDamage() * (1 + 0.25 * plugin.settings.get("w.SWORD.active") / 100.0));
+                if (n % 3 == 0) tripleCrit(p, t, ev.isCritical() ? ev.getDamage() : ev.getDamage() * 1.5);
+                if (w == weapon(p) && dance.getOrDefault(id, 0L) > now) ev.setDamage(ev.getDamage() * (1 + 0.5 * plugin.settings.get("w.SWORD.active") / 100.0));
                 gain(p, w);
             }
             case COBWEB -> {
@@ -461,21 +534,17 @@ public class Weapons implements Listener, CommandExecutor {
         }
     }
 
-    /** One, two, three: each sweep deals 1.5x normal sweep damage to the target and enemies beside it. */
-    private void tripleSweep(Player p, LivingEntity target, double hitDamage) {
-        var ratio = p.getAttribute(Attribute.SWEEPING_DAMAGE_RATIO);
-        double damage = 1.5 * (1 + hitDamage * (ratio == null ? 0 : ratio.getValue())) * passiveScale(Weapon.SWORD);
+    /** One, two, three: critical hits for exactly the sword's own critical damage. */
+    private void tripleCrit(Player p, LivingEntity target, double damage) {
         for (int i = 1; i <= 3; i++) {
             Bukkit.getScheduler().runTaskLater(plugin, () -> {
                 if (!p.isOnline() || p.isDead() || target.isDead() || !target.getWorld().equals(p.getWorld())
                         || target.getLocation().distanceSquared(p.getLocation()) > 25) return;
-                target.getWorld().spawnParticle(Particle.SWEEP_ATTACK, target.getLocation().add(0, 1, 0), 3, 0.8, 0.2, 0.8, 0);
-                target.getWorld().playSound(target.getLocation(), Sound.ENTITY_PLAYER_ATTACK_SWEEP, 1f, 1f);
-                for (LivingEntity t : plugin.powers.enemies(p, target.getLocation(), 2)) {
-                    t.setNoDamageTicks(0);
-                    plugin.powers.abilityDamage = true;
-                    try { t.damage(damage, p); } finally { plugin.powers.abilityDamage = false; }
-                }
+                target.getWorld().spawnParticle(Particle.CRIT, target.getLocation().add(0, 1, 0), 25, 0.3, 0.5, 0.3, 0.3);
+                target.getWorld().playSound(target.getLocation(), Sound.ENTITY_PLAYER_ATTACK_CRIT, 1f, 1f);
+                target.setNoDamageTicks(0);
+                plugin.powers.abilityDamage = true;
+                try { target.damage(damage, p); } finally { plugin.powers.abilityDamage = false; }
             }, i * 6L);
         }
     }
@@ -515,12 +584,11 @@ public class Weapons implements Listener, CommandExecutor {
             return;
         }
         if (ev.getForce() < 0.95f) return; // only full draws count
-        boolean seek = homingLeft.getOrDefault(id, 0) > 0;
-        if (seek) homingLeft.merge(id, -1, Integer::sum);
-        else if (bowShots.merge(id, 1, Integer::sum) >= 4) {
+        boolean seek = homingOn.contains(id);
+        if (!seek && bowShots.merge(id, 1, Integer::sum) >= 4) {
             bowShots.remove(id);
-            homingLeft.put(id, 4);
-            plugin.msg(p, "Your next 4 arrows will home", NamedTextColor.GOLD);
+            homingOn.add(id);
+            plugin.msg(p, "Homing on until you are hit", NamedTextColor.GOLD);
         }
         arrow.getPersistentDataContainer().set(arrowKind, PersistentDataType.STRING, seek ? "homing" : "bow");
         if (hexed.getOrDefault(id, 0L) > System.currentTimeMillis())
@@ -558,16 +626,18 @@ public class Weapons implements Listener, CommandExecutor {
         if (webs.remove(ev.getBlock())) ev.setDropItems(false);
     }
 
-    // ---- wind charge double jump ----
+    // ---- wind charges: 1.5x launch, and hits with them charge the active ----
 
-    @EventHandler public void jump(PlayerToggleFlightEvent ev) {
-        Player p = ev.getPlayer();
-        if (ev.isCancelled() || !ev.isFlying() || !jumpGiven.remove(p.getUniqueId())) return;
-        ev.setCancelled(true);
-        p.setAllowFlight(false);
-        stomping.put(p.getUniqueId(), System.currentTimeMillis() + 4000);
-        p.setVelocity(p.getLocation().getDirection().multiply(0.7).setY(0.9));
-        p.getWorld().playSound(p.getLocation(), Sound.ENTITY_WIND_CHARGE_WIND_BURST, 1f, 1.2f);
+    @EventHandler public void windLand(ProjectileHitEvent ev) {
+        if (!(ev.getEntity() instanceof AbstractWindCharge charge) || !(charge.getShooter() instanceof Player p)
+                || weapon(p) != Weapon.WINDCHARGE) return;
+        if (ev.getHitEntity() instanceof LivingEntity && Powers.enemy(p, ev.getHitEntity())) gain(p, Weapon.WINDCHARGE);
+        Location at = charge.getLocation();
+        if (!p.getWorld().equals(at.getWorld()) || p.getLocation().distanceSquared(at) > 9) return;
+        Vector away = p.getLocation().toVector().subtract(at.toVector()).setY(0);
+        if (away.lengthSquared() > 0.01) away.normalize().multiply(0.6);
+        // next tick, after the vanilla burst, so the stronger launch is the one that counts
+        Bukkit.getScheduler().runTask(plugin, () -> p.setVelocity(new Vector(away.getX(), 1.35, away.getZ())));
     }
 
     // ---- spears are banned ----
@@ -588,6 +658,7 @@ public class Weapons implements Listener, CommandExecutor {
 
     /** Every 5 ticks: swing speeds, Weaving, and the wind charge jump and stomp. */
     void tick(Player p) {
+        if (charge.containsKey(p.getUniqueId()) && System.currentTimeMillis() - lastHit.getOrDefault(p.getUniqueId(), 0L) > 8000) lose(p);
         Weapon w = trait(p);
         if (second(p) == null && p.getInventory().contains(Material.DRAGON_EGG) && eggTold.add(p.getUniqueId()))
             p.sendMessage(Component.text("The Dragon Egg grants a second passive. Type /brawl second", NamedTextColor.LIGHT_PURPLE));
@@ -601,19 +672,6 @@ public class Weapons implements Listener, CommandExecutor {
             }
         }
         if (w == Weapon.COBWEB) p.addPotionEffect(new PotionEffect(PotionEffectType.WEAVING, 40, 0));
-        boolean wind = w == Weapon.WINDCHARGE && survival;
-        if (wind && p.isOnGround() && !p.getAllowFlight()) { p.setAllowFlight(true); jumpGiven.add(p.getUniqueId()); }
-        else if (!wind && jumpGiven.remove(p.getUniqueId()) && survival) p.setAllowFlight(false);
-        if (stomping.getOrDefault(p.getUniqueId(), 0L) > System.currentTimeMillis()) {
-            var near = plugin.powers.enemies(p, p.getLocation(), 2.5);
-            if (!near.isEmpty()) {
-                stomping.remove(p.getUniqueId());
-                for (LivingEntity t : near) strike(p, t, Weapon.WINDCHARGE, 1.5);
-                p.setVelocity(new Vector(0, 0.8, 0));
-                p.setFallDistance(0);
-                gain(p, Weapon.WINDCHARGE);
-            }
-        }
     }
 
     void shutdown() {

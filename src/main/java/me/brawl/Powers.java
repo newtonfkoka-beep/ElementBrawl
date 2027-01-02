@@ -52,7 +52,7 @@ public class Powers {
         t.addPotionEffect(new PotionEffect(type, seconds * 20, 0));
     }
 
-    private static void boost(LivingEntity t, String name, int seconds, Attribute attribute, double amount, AttributeModifier.Operation op) {
+    static void boost(LivingEntity t, String name, int seconds, Attribute attribute, double amount, AttributeModifier.Operation op) {
         var a = t.getAttribute(attribute);
         if (a == null) return;
         NamespacedKey key = new NamespacedKey("elementbrawl", "boost_" + name);
@@ -194,6 +194,20 @@ public class Powers {
         repeat(p, 30, i -> p.setFallDistance(0), () -> {});
     }
 
+    /** Pulls the target all the way back, refreshing its velocity every step. */
+    private void reel(Player p, LivingEntity t) {
+        boolean[] arrived = {false};
+        repeat(p, 12, i -> {
+            if (arrived[0] || t.isDead() || !t.getWorld().equals(p.getWorld())) return;
+            Vector to = p.getLocation().toVector().subtract(t.getLocation().toVector());
+            double distance = to.length();
+            if (distance < 2.5) { arrived[0] = true; t.setVelocity(new Vector()); return; }
+            t.setVelocity(to.normalize().multiply(Math.min(1.4, distance * 0.35)).add(new Vector(0, 0.2, 0)));
+            for (double d = 1; d < distance; d += 0.6)
+                p.getWorld().spawnParticle(Particle.COMPOSTER, p.getLocation().add(0, 1, 0).subtract(to.clone().multiply(d)), 1, 0, 0, 0, 0);
+        }, () -> {});
+    }
+
     private static Particle accent(Element e) {
         return switch (e) {
             case EMBER -> Particle.LAVA; case TIDE -> Particle.BUBBLE_POP; case THORN -> Particle.COMPOSTER;
@@ -229,8 +243,8 @@ public class Powers {
             }
             case THORN -> {
                 if (first) {
-                    LivingEntity t = aimed(p, 20);
-                    if (t != null) pull(t, p.getLocation());
+                    var sight = p.getWorld().rayTraceEntities(p.getEyeLocation(), p.getEyeLocation().getDirection(), 20, 1.2, x -> enemy(p, x));
+                    if (sight != null && sight.getHitEntity() instanceof LivingEntity t && p.hasLineOfSight(t)) reel(p, t);
                     else if (p.rayTraceBlocks(45) != null) grapple(p, aimPoint(p, 45));
                     else return false;
                 } else {
@@ -368,7 +382,11 @@ public class Powers {
             effect(p, PotionEffectType.DOLPHINS_GRACE, 3, 1);
             if (p.isSneaking() && p.isInWater()) heal(p, 0.25);
         }
-        if (e == Element.VOLT && p.hasPotionEffect(PotionEffectType.SPEED)) effect(p, PotionEffectType.INVISIBILITY, 2, 1);
+        if (e == Element.VOLT && p.hasPotionEffect(PotionEffectType.SPEED)) {
+            boost(p, "overcharge", 2, Attribute.MOVEMENT_SPEED, 0.2, AttributeModifier.Operation.MULTIPLY_SCALAR_1);
+            effect(p, PotionEffectType.INVISIBILITY, 2, 1);
+        }
+        if (e == Element.EMBER && p.isInLava()) effect(p, PotionEffectType.REGENERATION, 3, 1);
         if (e == Element.ARCANE) {
             int now = Math.min(60, plugin.elixir.getOrDefault(p.getUniqueId(), 60) + (p.isSneaking() ? 2 : 1));
             plugin.elixir.put(p.getUniqueId(), now);

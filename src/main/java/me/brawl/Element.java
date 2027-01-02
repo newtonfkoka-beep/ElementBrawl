@@ -6,7 +6,7 @@ import net.kyori.adventure.text.format.NamedTextColor;
 
 public enum Element {
     EMBER("Pyro", Material.BLAZE_POWDER, NamedTextColor.GOLD, Particle.FLAME,
-        new String[]{"Fireproof|You take no fire or lava damage.", "Momentum|Melee hits give you Speed I for 3s."},
+        new String[]{"Fireproof|No fire damage; Regeneration in lava.", "Momentum|Hits add a stacking Speed I boost for 3s."},
         new String[]{"Flame Lash|3 hearts, 5s wither and a burn nothing blocks (8 blocks).", "Cross Dash|Dash forward, dealing 2 hearts to enemies you pass.", "Firebird Slam|Leap, then slam down: 5 hearts and fire within 5 blocks."},
         new int[]{8, 12, 20}),
     TIDE("Hydro", Material.HEART_OF_THE_SEA, NamedTextColor.BLUE, Particle.SPLASH,
@@ -18,7 +18,7 @@ public enum Element {
         new String[]{"Vine Hook|Pull yourself to a block, or yank an aimed player to you.", "Seed Pod|Trap enemies in a tree: rooted, poisoned and weakened.", "Blight|Poison and reveal all enemies within 10 blocks."},
         new int[]{9, 15, 24}),
     VOLT("Electro", Material.NETHER_STAR, NamedTextColor.YELLOW, Particle.ELECTRIC_SPARK,
-        new String[]{"Ghost Current|While you have Speed you are invisible (armour still shows).", "Charge|Every 3rd melee hit cuts your cooldowns by 2s."},
+        new String[]{"Ghost Current|With Speed you gain an extra level and turn invisible.", "Charge|Every 3rd hit cuts cooldowns; every 5th calls lightning."},
         new String[]{"Spark Rocket|Yellow thunder rocket, 2 hearts. 2 charges.", "Overdrive|Burst forward and gain Speed II for 4s.", "Triple Strike|Three dashes: 2 hearts, lightning and 1s stun on contact."},
         new int[]{4, 12, 16}),
     GALE("Anemo", Material.FEATHER, NamedTextColor.WHITE, Particle.CLOUD,
@@ -30,7 +30,7 @@ public enum Element {
         new String[]{"Earth Rush|Charge: 2 hearts and root for 2.5s.", "Stomp|Slam. A direct landing deals double damage and stuns.", "Arena|Ring: enemies are slowed and silenced, you resist."},
         new int[]{11, 16, 25}),
     DAWN("Helio", Material.GLOWSTONE_DUST, NamedTextColor.YELLOW, Particle.END_ROD,
-        new String[]{"Well Fed|Food gives a little extra saturation.", "Drain|Every 5th melee hit heals 1 heart."},
+        new String[]{"Well Fed|1.5x saturation; golden apples give Absorption IV.", "Drain|Every 5th melee hit heals 1 heart."},
         new String[]{"Healing Orb|Heal yourself and teammates within 6 blocks for 3 hearts.", "Light Volley|Fire 3 light beams, 1.5 hearts each.", "Ascend|5s untouchable while healing allies; you cannot attack."},
         new int[]{15, 18, 28}),
     UMBRA("Erebo", Material.ECHO_SHARD, NamedTextColor.DARK_AQUA, Particle.SCULK_SOUL,

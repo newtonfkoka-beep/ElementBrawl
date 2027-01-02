@@ -205,6 +205,8 @@ public class Economy implements Listener, CommandExecutor {
                 offer(shop, 21, new ItemStack(Material.BOW), 150);
                 offer(shop, 22, new ItemStack(Material.CROSSBOW), 200);
                 offer(shop, 23, new ItemStack(Material.ARROW, 32), 60);
+                offer(shop, 30, plugin.scythes.scythe("IRON"), 300);
+                offer(shop, 32, plugin.scythes.scythe("DIAMOND"), 900);
             }
             case "food" -> {
                 offer(shop, 21, new ItemStack(Material.GOLDEN_APPLE), 100);
@@ -223,6 +225,8 @@ public class Economy implements Listener, CommandExecutor {
                     book.setItemMeta(meta);
                     offer(shop, 9 + i + (i / 5) * 4 + 2, book, (Integer) books[i][2]);
                 }
+                offer(shop, 30, plugin.scythes.book("reaping"), 1200);
+                offer(shop, 32, plugin.scythes.book("spewing"), 1500);
             }
             case "misc" -> {
                 offer(shop, 20, new ItemStack(Material.COBWEB, 8), 120);

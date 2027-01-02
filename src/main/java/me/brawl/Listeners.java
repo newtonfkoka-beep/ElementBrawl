@@ -80,11 +80,18 @@ public class Listeners implements Listener {
         boolean same = t.getUniqueId().equals(lastTarget.put(p.getUniqueId(), t.getUniqueId()));
         int hits = combo.merge(p.getUniqueId(), 1, Integer::sum);
         switch (e) {
-            case EMBER -> Powers.effect(p, PotionEffectType.SPEED, 3, 1);
+            case EMBER -> Powers.boost(p, "kindle", 3, org.bukkit.attribute.Attribute.MOVEMENT_SPEED, 0.2, org.bukkit.attribute.AttributeModifier.Operation.MULTIPLY_SCALAR_1);
             case THORN -> { if (t.hasPotionEffect(PotionEffectType.SLOWNESS)) ev.setDamage(ev.getDamage() * 1.2); }
             case VOLT -> {
                 long[] cd = plugin.ready.get(p.getUniqueId());
                 if (hits % 3 == 0 && cd != null) for (int i = 0; i < cd.length; i++) cd[i] -= 2000;
+                if (hits % 5 == 0) plugin.getServer().getScheduler().runTask(plugin, () -> {
+                    if (t.isDead()) return;
+                    t.getWorld().strikeLightningEffect(t.getLocation());
+                    t.setNoDamageTicks(0);
+                    plugin.powers.abilityDamage = true;
+                    try { t.damage(2, p); } finally { plugin.powers.abilityDamage = false; }
+                });
             }
             case DAWN -> { if (hits % 5 == 0) Powers.heal(p, 1); }
             case UMBRA -> { if (t instanceof Player) Powers.effect(t, PotionEffectType.GLOWING, 5, 1); }
@@ -92,9 +99,16 @@ public class Listeners implements Listener {
         }
     }
 
-    @EventHandler public void food(FoodLevelChangeEvent ev) {
-        if (ev.getEntity() instanceof Player p && plugin.progress.passive(p) == Element.DAWN && ev.getFoodLevel() > p.getFoodLevel())
-            plugin.getServer().getScheduler().runTask(plugin, () -> p.setSaturation(Math.min(p.getFoodLevel(), p.getSaturation() + 1)));
+    @EventHandler(ignoreCancelled = true) public void food(PlayerItemConsumeEvent ev) {
+        Player p = ev.getPlayer();
+        if (plugin.progress.passive(p) != Element.DAWN) return;
+        float before = p.getSaturation();
+        boolean golden = ev.getItem().getType().name().endsWith("GOLDEN_APPLE");
+        plugin.getServer().getScheduler().runTask(plugin, () -> {
+            float gained = p.getSaturation() - before;
+            if (gained > 0) p.setSaturation(Math.min(p.getFoodLevel(), p.getSaturation() + gained * 0.5f));
+            if (golden) Powers.effect(p, PotionEffectType.ABSORPTION, 120, 4);
+        });
     }
 
     @EventHandler public void potion(EntityPotionEffectEvent ev) {

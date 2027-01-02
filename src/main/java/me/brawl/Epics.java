@@ -69,7 +69,7 @@ public class Epics implements Listener, CommandExecutor {
         meta.lore(Text.wrap(DETAIL[i]));
         meta.setMaxStackSize(1);
         if (i == 2) meta.addEnchant(Enchantment.PROTECTION, 2, true);
-        if (i != 4 && i != 2) meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
+        if (i != 4) meta.setItemModel(new NamespacedKey("brawl", IDS[i]));
         meta.getPersistentDataContainer().set(epic, PersistentDataType.STRING, IDS[i]);
         stack.setItemMeta(meta);
         return stack;
@@ -96,7 +96,7 @@ public class Epics implements Listener, CommandExecutor {
         if (i == 2) { equip(p); return; }
         String key = p.getUniqueId() + IDS[i];
         long now = System.currentTimeMillis(), left = ready.getOrDefault(key, 0L) - now;
-        if (left > 0) { plugin.msg(p, NAMES[i] + " ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
+        if (left > 0) { return; }
         if (i == 3 && now - tagged.getOrDefault(p.getUniqueId(), 0L) < 5000) {
             plugin.msg(p, "You were hit by a player in the last 5s", NamedTextColor.RED);
             return;

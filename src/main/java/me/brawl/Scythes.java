@@ -21,7 +21,7 @@ import org.bukkit.util.Vector;
 
 /** The Scythe (wood to netherite) and its two enchantments, Reaping and Spewing. */
 public class Scythes implements Listener, CommandExecutor {
-    private enum Tier {
+    enum Tier {
         WOODEN("Wooden", 5), STONE("Stone", 6), COPPER("Copper", 6), IRON("Iron", 7), GOLDEN("Golden", 5), DIAMOND("Diamond", 8), NETHERITE("Netherite", 9);
         final String title; final double damage;
         Tier(String title, double damage) { this.title = title; this.damage = damage; }
@@ -68,7 +68,7 @@ public class Scythes implements Listener, CommandExecutor {
         Bukkit.addRecipe(r);
     }
 
-    private ItemStack item(Tier tier) {
+    ItemStack item(Tier tier) {
         ItemStack stack = new ItemStack(Material.valueOf(tier.name() + "_SWORD"));
         var meta = stack.getItemMeta();
         meta.displayName(Text.plain(tier.title + " Scythe", tier == Tier.NETHERITE ? NamedTextColor.DARK_PURPLE : NamedTextColor.WHITE));
@@ -83,7 +83,7 @@ public class Scythes implements Listener, CommandExecutor {
         return stack;
     }
 
-    private ItemStack book(String kind) {
+    ItemStack book(String kind) {
         ItemStack stack = new ItemStack(Material.PAPER);
         var meta = stack.getItemMeta();
         boolean reap = kind.equals("reaping");
@@ -170,6 +170,27 @@ public class Scythes implements Listener, CommandExecutor {
                 }
             }
         }.runTaskTimer(plugin, 0L, 1L);
+    }
+
+    ItemStack scythe(String tier) { return item(Tier.valueOf(tier)); }
+
+    /** The enchanting table can also grant Reaping and Spewing; better slots give better odds. */
+    @EventHandler(ignoreCancelled = true) public void table(org.bukkit.event.enchantment.EnchantItemEvent ev) {
+        if (!isScythe(ev.getItem())) return;
+        double chance = 0.15 + ev.whichButton() * 0.15; // 15%, 30%, 45%
+        ItemStack item = ev.getItem();
+        Player p = ev.getEnchanter();
+        for (NamespacedKey key : new NamespacedKey[]{reaping, spewing}) {
+            if (has(item, key) || Math.random() >= chance) continue;
+            var meta = item.getItemMeta();
+            meta.getPersistentDataContainer().set(key, PersistentDataType.BYTE, (byte) 1);
+            List<Component> lore = new ArrayList<>(meta.lore() == null ? List.of() : meta.lore());
+            String name = key == reaping ? "Reaping" : "Spewing";
+            lore.add(Text.plain(name, NamedTextColor.GRAY));
+            meta.lore(lore);
+            item.setItemMeta(meta);
+            p.sendMessage(Component.text("Your Scythe also gained " + name + "!", NamedTextColor.LIGHT_PURPLE));
+        }
     }
 
     @EventHandler public void anvil(PrepareAnvilEvent ev) {

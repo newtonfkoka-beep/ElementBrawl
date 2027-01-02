@@ -131,6 +131,15 @@ public class Book implements Listener, CommandExecutor {
             page.inv.setItem(27 + i, plugin.relics.item(i));
             page.recipes.put(27 + i, relicIds[i]);
         }
+        String[] tiers = {"WOODEN", "STONE", "COPPER", "IRON", "GOLDEN", "DIAMOND", "NETHERITE"};
+        for (int i = 0; i < tiers.length; i++) {
+            page.inv.setItem(36 + i, plugin.scythes.scythe(tiers[i]));
+            page.recipes.put(36 + i, "scythe_" + tiers[i].toLowerCase(Locale.ROOT));
+        }
+        page.inv.setItem(43, plugin.scythes.book("reaping"));
+        page.recipes.put(43, "reaping");
+        page.inv.setItem(44, plugin.scythes.book("spewing"));
+        page.recipes.put(44, "spewing");
         p.openInventory(page.inv);
     }
 

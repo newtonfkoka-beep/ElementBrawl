@@ -31,6 +31,8 @@ public class BrawlPlugin extends JavaPlugin {
     Weapons weapons;
     Settings settings;
     Scythes scythes;
+    Gui gui;
+    Arsenal arsenal;
     final Map<String, Long> duration = new HashMap<>();
 
     @Override public void onEnable() {
@@ -65,12 +67,17 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getPluginManager().registerEvents(settings, this);
         getServer().getPluginManager().registerEvents(weapons, this);
         getCommand("attack").setExecutor(weapons);
+        getCommand("weapon").setExecutor(weapons);
         getCommand("brawlconfig").setExecutor(settings);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(weapons::tick), 20L, 5L);
         scythes = new Scythes(this);
         getServer().getPluginManager().registerEvents(scythes, this);
         getCommand("scythe").setExecutor(scythes);
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(mythics::silenceTick), 20L, 5L);
+        gui = new Gui(this);
+        arsenal = new Arsenal(this);
+        getServer().getPluginManager().registerEvents(arsenal, this);
+        getCommand("menu").setExecutor(gui);
         book = new Book(this);
         getServer().getPluginManager().registerEvents(book, this);
         for (String name : List.of("item", "epic")) getCommand(name).setExecutor(epics);
@@ -94,7 +101,7 @@ public class BrawlPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, () -> getServer().getOnlinePlayers().forEach(powers::tick), 20L, 20L);
     }
 
-    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); weapons.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
+    @Override public void onDisable() { mythics.shutdown(); shrines.shutdown(); relics.shutdown(); extras.shutdown(); weapons.shutdown(); arsenal.shutdown(); getServer().getOnlinePlayers().forEach(p -> { powers.cleanup(p); progress.hide(p); }); }
 
     Element element(Player p) {
         String s = p.getPersistentDataContainer().get(key, PersistentDataType.STRING);
@@ -104,6 +111,7 @@ public class BrawlPlugin extends JavaPlugin {
     /** Cooldowns are kept on purpose, so re-selecting cannot reset them. */
     void choose(Player p, Element e) {
         powers.cleanup(p);
+        traits.purge(p); // nothing from the old element may linger
         if (e == null) p.getPersistentDataContainer().remove(key);
         else p.getPersistentDataContainer().set(key, PersistentDataType.STRING, e.name());
     }
@@ -113,15 +121,15 @@ public class BrawlPlugin extends JavaPlugin {
         Element e = element(p);
         if (e == null) { msg(p, "Pick an element first: /brawl select", NamedTextColor.RED); return; }
         if (p.isDead() || p.getGameMode() == GameMode.SPECTATOR || powers.busy(p)) return;
-        if (!progress.unlocked(p, slot)) { msg(p, "Locked. Unlock it in /brawl skills", NamedTextColor.RED); return; }
+        if (!progress.unlocked(p, slot)) { return; }
         long now = System.currentTimeMillis();
         long[] cd = ready.computeIfAbsent(p.getUniqueId(), k -> new long[Element.values().length * 3]);
         int index = e.ordinal() * 3 + slot;
         boolean charged = e == Element.VOLT && slot == 0;
-        if (cd[index] - now > (charged ? e.cooldowns[0] * 1000L : 0)) { msg(p, "Ready in " + ((cd[index] - now) / 1000 + 1) + "s", NamedTextColor.RED); return; }
+        if (cd[index] - now > (charged ? e.cooldowns[0] * 1000L : 0)) { return; }
         int cost = e == Element.ARCANE ? new int[]{12, 0, 40}[slot] : 0;
         int have = elixir.getOrDefault(p.getUniqueId(), 60);
-        if (have < cost) { msg(p, "Not enough Elixir (" + have + "/" + cost + ")", NamedTextColor.RED); return; }
+        if (have < cost) { return; }
         if (!powers.cast(p, e, slot)) { msg(p, "No target", NamedTextColor.GRAY); return; }
         if (cost > 0) elixir.put(p.getUniqueId(), have - cost);
         long length = e.cooldowns[slot] * 10L * settings.get("e." + e.name() + ".cooldown");
@@ -151,6 +159,8 @@ public class BrawlPlugin extends JavaPlugin {
             }
             case "skills" -> progress.openTree(p);
             case "hud" -> progress.toggleHud(p);
+            case "menu" -> gui.main(p);
+            case "pick" -> { if (args.length >= 2) weapons.choose(p, args[1], args.length > 2); }
             case "weapon" -> weapons.openChoice(p);
             case "second" -> {
                 if (!p.getInventory().contains(org.bukkit.Material.DRAGON_EGG)) p.sendMessage("You need the Dragon Egg.");

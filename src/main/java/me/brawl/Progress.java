@@ -66,22 +66,22 @@ public class Progress implements Listener {
         return !p.getPersistentDataContainer().has(new NamespacedKey(plugin, "text_hud"), PersistentDataType.BYTE);
     }
 
-    /** Icon, ten slices of bar art filled as the cooldown recovers, then the seconds left. */
     private Component elixirBar(int amount) {
-        StringBuilder glyphs = new StringBuilder();
-        for (int i = 0; i < 10; i++) glyphs.append((char) (i < amount / 6 ? 0xE300 + 33 * 16 + i : 0xE800)).append('\uF801');
-        return Component.text(glyphs.toString(), NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
-                .append(Component.text(" " + amount + "/60 ", NamedTextColor.LIGHT_PURPLE).font(net.kyori.adventure.key.Key.key("minecraft", "default")));
+        String meter = String.valueOf((char) (0xE600 + 8 * 16 + amount / 6));
+        return Component.text(meter, NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
+                .append(Component.text(" " + amount + "  ", NamedTextColor.LIGHT_PURPLE).font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
-
+    /** Icon, upright meter, and READY only when it can be used. Slots 2 and 3 are drawn small for the boss bar. */
     private Component artBar(long number, long left, long total, boolean open) {
         int n = (int) number;
-        int filled = !open ? 0 : (int) (10 * (1 - Math.min(1.0, (double) left / Math.max(1, total))));
-        StringBuilder glyphs = new StringBuilder().append((char) (0xE200 + n));
-        for (int i = 0; i < 10; i++) glyphs.append((char) (i < filled ? 0xE300 + n * 16 + i : 0xE800)).append('\uF801');
-        String time = !open ? " locked" : left > 0 ? " " + (left / 1000 + 1) + "s" : "";
-        return Component.text(glyphs.toString(), NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
-                .append(Component.text(time + "  ").font(net.kyori.adventure.key.Key.key("minecraft", "default")));
+        boolean boss = n < 40 && n % 4 >= 2;
+        int color = n < 40 ? n / 4 : n == 40 ? 0 : n == 41 ? 1 : 10;
+        int level = !open ? 0 : left <= 0 ? 10 : (int) (10 * (1 - Math.min(1.0, (double) left / Math.max(1, total))));
+        boolean passive = n < 40 && n % 4 == 3 && n / 4 == Element.GALE.ordinal();
+        String glyphs = "" + (char) ((boss ? 0xE500 : 0xE200) + n) + (char) ((boss ? 0xE700 : 0xE600) + color * 16 + level);
+        return Component.text(glyphs, NamedTextColor.WHITE).font(net.kyori.adventure.key.Key.key("brawl", "hud"))
+                .append(Component.text(open && left <= 0 && !passive ? " READY  " : "  ", NamedTextColor.GREEN)
+                        .font(net.kyori.adventure.key.Key.key("minecraft", "default")));
     }
     static final int MAX_POINTS = 5;
     void addPoints(Player p, int amount) { set(p, points, Math.max(0, Math.min(MAX_POINTS, points(p) + amount))); }
@@ -289,12 +289,12 @@ public class Progress implements Listener {
                     if (e == Element.VOLT && s == 0) {
                         int charges = 2 - (int) Math.ceil(wait / (double) (e.cooldowns[0] * 1000L));
                         wait = wait == 0 ? 0 : (wait - 1) % (e.cooldowns[0] * 1000L) + 1;
-                        line = line.append(Component.text("x" + Math.max(0, charges) + " ", e.color));
+                        if (charges > 0) { wait = 0; line = line.append(Component.text("x" + charges + " ", e.color)); }
                     }
                     line = line.append(artBar(e.ordinal() * 4 + s, wait, total, unlocked(p, s)));
                     continue;
                 }
-                String state = !unlocked(p, s) ? "LOCKED" : "|".repeat((int) (fill[s] * 15)) + (left[s] > 0 ? " " + (left[s] / 1000 + 1) + "s" : " READY");
+                String state = !unlocked(p, s) ? "" : "|".repeat((int) (fill[s] * 15)) + (left[s] > 0 ? "" : " READY");
                 line = line.append(Component.text((s + 1) + " " + e.actives[s].split("\\|")[0] + " " + state + "   ",
                         left[s] == 0 && unlocked(p, s) ? e.color : NamedTextColor.GRAY));
             }
@@ -304,15 +304,15 @@ public class Progress implements Listener {
             if (artHud(p) && weapon != null) line = line.append(artBar(weapon[0], weapon[1], weapon[2], true));
             line = line.append(plugin.weapons.status(p));
             Notice n = notices.get(p.getUniqueId());
-            p.sendActionBar(n != null && n.until() > now ? n.text() : line);
+            p.sendActionBar(n != null && n.until() > now ? n.text().append(plugin.weapons.status(p)) : line);
 
             BossBar bar = bars.computeIfAbsent(p.getUniqueId(), k -> {
                 BossBar b = BossBar.bossBar(Component.empty(), 0f, BossBar.Color.PURPLE, BossBar.Overlay.NOTCHED_10);
                 p.showBossBar(b);
                 return b;
             });
-            String state = !unlocked(p, 2) ? "LOCKED" : left[2] > 0 ? (left[2] / 1000 + 1) + "s" : "READY";
-            bar.name(Component.text(e.title + " Ultimate: " + e.actives[2].split("\\|")[0] + " - " + state + plugin.mythics.status(p, e), e.color));
+            String state = unlocked(p, 2) && left[2] == 0 ? " - READY" : "";
+            bar.name(Component.text(e.title + " Ultimate: " + e.actives[2].split("\\|")[0] + state + plugin.mythics.status(p, e), e.color));
             bar.progress(unlocked(p, 2) ? fill[2] : 0f);
             if (artHud(p)) {
                 Component top = artBar(e.ordinal() * 4 + 2, left[2], plugin.duration.getOrDefault(p.getUniqueId() + ":" + (e.ordinal() * 3 + 2), 1L), unlocked(p, 2));

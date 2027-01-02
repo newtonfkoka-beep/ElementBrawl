@@ -207,6 +207,8 @@ public class Extras implements Listener, CommandExecutor {
 
     /** Hides armour and held items from everyone else. */
     void hideGear(Player p, int ticks) {
+        stashArmour(p);
+        Bukkit.getScheduler().runTaskLater(plugin, () -> { if (p.isOnline()) returnArmour(p); }, ticks);
         ItemStack none = new ItemStack(Material.AIR);
         for (int i = 0; i <= ticks; i += 5) {
             boolean last = i + 5 > ticks;
@@ -221,6 +223,42 @@ public class Extras implements Listener, CommandExecutor {
             }, i);
         }
     }
+
+    /** Saved on the player first, so a crash or relog can never lose it. */
+    private void stashArmour(Player p) {
+        returnArmour(p);
+        p.getPersistentDataContainer().set(new NamespacedKey(plugin, "vanished_armour"), PersistentDataType.BYTE_ARRAY,
+                ItemStack.serializeItemsAsBytes(p.getInventory().getArmorContents()));
+        p.getInventory().setArmorContents(new ItemStack[4]);
+    }
+
+    private ItemStack[] takeStash(Player p) {
+        NamespacedKey key = new NamespacedKey(plugin, "vanished_armour");
+        byte[] data = p.getPersistentDataContainer().get(key, PersistentDataType.BYTE_ARRAY);
+        if (data == null) return null;
+        p.getPersistentDataContainer().remove(key);
+        return ItemStack.deserializeItemsFromBytes(data);
+    }
+
+    private void returnArmour(Player p) {
+        ItemStack[] saved = takeStash(p);
+        if (saved == null) return;
+        ItemStack[] now = p.getInventory().getArmorContents();
+        for (int i = 0; i < 4; i++) {
+            if (saved[i] == null || saved[i].getType().isAir()) continue;
+            if (now[i] != null && !now[i].getType().isAir()) Economy.give(p, now[i]);
+            now[i] = saved[i];
+        }
+        p.getInventory().setArmorContents(now);
+    }
+
+    @EventHandler public void vanishDeath(PlayerDeathEvent ev) {
+        if (ev.getKeepInventory()) { returnArmour(ev.getEntity()); return; }
+        ItemStack[] saved = takeStash(ev.getEntity());
+        if (saved != null) for (ItemStack s : saved) if (s != null && !s.getType().isAir()) ev.getDrops().add(s);
+    }
+    @EventHandler public void vanishQuit(PlayerQuitEvent ev) { returnArmour(ev.getPlayer()); }
+    @EventHandler public void vanishJoin(PlayerJoinEvent ev) { returnArmour(ev.getPlayer()); }
 
     // ghosts are helpless: no inventories, commands, spectating or teleports
     private boolean ghost(Entity e) { return souls.containsKey(e.getUniqueId()); }

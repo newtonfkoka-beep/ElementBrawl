@@ -164,7 +164,7 @@ public class Mythics implements Listener, CommandExecutor {
 
     void cast(Player p) {
         Element e = plugin.element(p);
-        if (e == null || !unlockedUltimate(p, e)) { plugin.msg(p, "Your ultimate unlocks at skill level 5", NamedTextColor.RED); return; }
+        if (e == null || !unlockedUltimate(p, e)) { return; }
         if (blocked(p)) { plugin.msg(p, "You can't use abilities right now", NamedTextColor.RED); return; }
         if (passive(e) || p.isDead() || p.getGameMode() == GameMode.SPECTATOR || plugin.powers.busy(p)) return;
         String key = p.getUniqueId() + e.name();
@@ -176,7 +176,7 @@ public class Mythics implements Listener, CommandExecutor {
                 return;
             }
         }
-        if (left > 0) { plugin.msg(p, "Aghanim ready in " + (left / 1000 + 1) + "s", NamedTextColor.RED); return; }
+        if (left > 0) { return; }
         ready.put(key, System.currentTimeMillis() + COOLDOWN[e.ordinal()] * 10L * plugin.settings.get("e." + e.name() + ".cooldown"));
         if (owns(p, e)) boosted.add(p.getUniqueId());
         else boosted.remove(p.getUniqueId());
